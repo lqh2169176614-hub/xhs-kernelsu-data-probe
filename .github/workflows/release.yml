@@ -1,0 +1,105 @@
+name: KernelSU module release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: module-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Verify tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell -NoProfile -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Snapshot tests failed' }
+          node --test kernelsu-module/tests/model.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'WebUI model tests failed' }
+          python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Cloud-update manifest tests failed' }
+
+      - name: Build signed probe engine APK
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File android-data-probe/build.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Probe APK build or signature check failed' }
+
+      - name: Build versioned module ZIP and KernelSU update manifest
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          python kernelsu-module/build.py --version "$env:RELEASE_VERSION" --repository "$env:RELEASE_REPOSITORY" --changelog '本机数据诊断模块更新；请查看仓库说明。'
+          if ($LASTEXITCODE -ne 0) { throw 'Module ZIP/update manifest build failed' }
+
+      - name: Verify version and update endpoint
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          $zip = "kernelsu-module/dist/xhs-kernelsu-data-probe-$env:RELEASE_VERSION.zip"
+          if (!(Test-Path -LiteralPath $zip)) { throw "Missing release ZIP: $zip" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          try {
+            $entry = $archive.GetEntry('module.prop')
+            if (!$entry) { throw 'Release ZIP has no module.prop' }
+            $reader = [System.IO.StreamReader]::new($entry.Open(), [System.Text.Encoding]::UTF8)
+            try { $moduleProp = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $expected = "https://github.com/$env:RELEASE_REPOSITORY/releases/latest/download/update.json"
+            if ($moduleProp -notmatch [regex]::Escape("version=$env:RELEASE_VERSION")) { throw 'Module version mismatch' }
+            if ($moduleProp -notmatch [regex]::Escape("updateJson=$expected")) { throw 'KernelSU cloud-update URL missing from release ZIP' }
+            if (!$archive.GetEntry('probe.apk') -or !$archive.GetEntry('webroot/index.html')) { throw 'Required module files missing' }
+          } finally { $archive.Dispose() }
+          $manifest = Get-Content -Raw -Encoding UTF8 kernelsu-module/dist/update.json | ConvertFrom-Json
+          if ($manifest.version -ne $env:RELEASE_VERSION -or $manifest.versionCode -le 0) { throw 'Update manifest version mismatch' }
+          if ($manifest.zipUrl -notlike "https://github.com/$env:RELEASE_REPOSITORY/releases/download/$env:RELEASE_VERSION/*") { throw 'Update ZIP URL mismatch' }
+          $actualHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifest.sha256 -ne $actualHash) { throw 'Update manifest SHA256 mismatch' }
+
+      - name: Create or refresh GitHub Release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assets = @(
+            "kernelsu-module/dist/xhs-kernelsu-data-probe-$env:RELEASE_VERSION.zip",
+            'kernelsu-module/dist/update.json',
+            "kernelsu-module/dist/xhs-kernelsu-data-probe-$env:RELEASE_VERSION.zip.sha256"
+          )
+          foreach ($asset in $assets) { if (!(Test-Path -LiteralPath $asset)) { throw "Missing release asset: $asset" } }
+          gh release view $env:RELEASE_VERSION *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:RELEASE_VERSION @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Could not upload GitHub Release assets' }
+          } else {
+            gh release create $env:RELEASE_VERSION @assets --title "KernelSU 本机数据诊断 $env:RELEASE_VERSION" --notes 'KernelSU Manager 可通过模块内 updateJson 检查本版本。更新包、update.json 和 SHA256 随 Release 发布。' --latest --verify-tag
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create GitHub Release' }
+          }

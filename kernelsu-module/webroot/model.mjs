@@ -1,0 +1,10 @@
+export const moduleRoot='/data/adb/modules/xhs_local_data_probe';
+const allowed=new Set(['start','status','report','cancel','export']);
+export function operationCommand(action){if(!allowed.has(action))throw Error('Unsupported module operation');return `/system/bin/sh '${moduleRoot}/probe.sh' ${action}`;}
+export function normalizeState(value){
+  const names={idle:'准备就绪',running:'正在扫描',ok:'扫描完成',partial:'扫描不完整',cancelled:'已取消',error:'扫描失败',interrupted:'上次进程已结束'};
+  const phases={collect:'检查文件范围',snapshot:'创建私有快照',schema:'读取快照结构与汇总计数',starting:'启动诊断引擎',finished:'本次进程已结束',ready:'等待开始',stopped:'已停止'};
+  return {name:names[value?.state]||'状态未知',phase:phases[value?.phase]||value?.phase||'',running:value?.state==='running',error:value?.error||''};
+}
+export function formatTime(epoch){if(!Number.isFinite(epoch)||epoch<=0)return '未知时间';return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(epoch));}
+export const changeNames={'database-added':'新增数据库','database-removed':'数据库不再出现','table-added':'新增表','table-removed':'表不再出现','columns-changed':'字段结构变化','candidate-count-changed':'候选表汇总计数变化','file-metadata-changed':'缓存文件元数据变化'};

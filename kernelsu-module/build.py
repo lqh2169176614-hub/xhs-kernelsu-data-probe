@@ -1,0 +1,148 @@
+"""Build a KernelSU module and an optional KernelSU Manager cloud-update manifest."""
+import argparse
+import hashlib
+import json
+import re
+import stat
+import zipfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+MODULE = Path(__file__).resolve().parent
+ROOT = MODULE.parent
+APK = ROOT / "android-data-probe" / "xhs-data-probe.apk"
+FILES = (
+    "customize.sh", "action.sh", "probe.sh", "skip_mount",
+    "webroot/index.html", "webroot/style.css", "webroot/app.js", "webroot/model.mjs",
+    "webroot/kernelsu.js", "webroot/APACHE-2.0.txt", "webroot/THIRD_PARTY_NOTICES.md",
+)
+
+
+def version_code(version):
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", version)
+    if not match:
+        raise ValueError("version must use semantic form vMAJOR.MINOR.PATCH")
+    major, minor, patch = map(int, match.groups())
+    if max(major, minor, patch) > 999:
+        raise ValueError("each version component must be <= 999")
+    return major * 1_000_000 + minor * 1_000 + patch
+
+
+def _github_url(url):
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in ("github.com", "www.github.com"):
+        raise ValueError("URL must use HTTPS on github.com")
+    return parts
+
+
+def validate_repository(repository):
+    if not isinstance(repository, str) or repository.count("/") != 1:
+        raise ValueError("repository must have the form owner/repository")
+    owner, name = repository.split("/", 1)
+    if (not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", owner)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
+            or name in (".", "..") or name.endswith(".")):
+        raise ValueError("repository must use valid GitHub owner/repository names")
+
+
+def release_manifest(version, url, changelog, archive_bytes):
+    parts = _github_url(url)
+    if not re.fullmatch(r"/[^/]+/[^/]+/releases/download/v\d+\.\d+\.\d+/[^/]+\.zip", parts.path):
+        raise ValueError("ZIP URL must identify a versioned GitHub release asset")
+    return {
+        "version": version,
+        "versionCode": version_code(version),
+        "zipUrl": url,
+        "changelog": changelog,
+        "sha256": hashlib.sha256(archive_bytes).hexdigest(),
+    }
+
+
+def render_module_prop(template, version, update_json_url=None):
+    props = []
+    for line in template.splitlines():
+        if line.startswith(("version=", "versionCode=", "updateJson=")) or line.lstrip().startswith("# updateJson"):
+            continue
+        props.append(line)
+    props.extend(("version=" + version, "versionCode=" + str(version_code(version))))
+    if update_json_url:
+        parts = _github_url(update_json_url)
+        if not re.fullmatch(r"/[^/]+/[^/]+/releases/latest/download/update\.json", parts.path):
+            raise ValueError("update JSON URL must be GitHub Releases latest/download/update.json")
+        props.append("updateJson=" + update_json_url)
+    return "\n".join(props).rstrip() + "\n"
+
+
+def build(version="v0.3.0", repository=None, changelog="本机数据诊断模块更新"):
+    if repository:
+        try:
+            validate_repository(repository)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+    if not APK.is_file():
+        raise SystemExit("Build android-data-probe/xhs-data-probe.apk first")
+    tag = "v" + version.removeprefix("v")
+    try:
+        code = version_code(tag)
+        template = (MODULE / "module.prop").read_text(encoding="utf-8")
+        update_json_url = f"https://github.com/{repository}/releases/latest/download/update.json" if repository else None
+        module_prop = render_module_prop(template, tag, update_json_url).encode("utf-8")
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+    with zipfile.ZipFile(APK) as apk:
+        required = {"AndroidManifest.xml", "classes.dex"}
+        if not required.issubset(apk.namelist()):
+            raise SystemExit("Invalid diagnostic APK")
+        dex = apk.read("classes.dex")
+        for marker in (b"local/xhs/dataprobe/RootProbe;", b"local/xhs/dataprobe/Snapshot;",
+                       b"local/xhs/dataprobe/ReportDiff;", b"kernelEnvironment"):
+            if marker not in dex:
+                raise SystemExit("Rebuild APK with the current diagnostic engine")
+
+    out = MODULE / "dist"
+    out.mkdir(exist_ok=True)
+    archive = out / f"xhs-kernelsu-data-probe-{tag}.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as target:
+        info = zipfile.ZipInfo("module.prop")
+        info.create_system = 3
+        info.external_attr = (stat.S_IFREG | 0o644) << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        target.writestr(info, module_prop)
+        for name in FILES:
+            data = (MODULE / name).read_bytes().replace(b"\r\n", b"\n")
+            if data.startswith(b"\xef\xbb\xbf"):
+                raise SystemExit("Module files must not contain a UTF-8 BOM")
+            if name.endswith(".sh") and not data.startswith(b"#!/system/bin/sh\n"):
+                raise SystemExit("Invalid Android shell header: " + name)
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | (0o755 if name.endswith(".sh") else 0o644)) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            target.writestr(info, data)
+        target.write(APK, "probe.apk")
+    with zipfile.ZipFile(archive) as result:
+        expected = set(FILES) | {"module.prop", "probe.apk"}
+        if set(result.namelist()) != expected or result.testzip() is not None:
+            raise SystemExit("Module archive verification failed")
+        if hashlib.sha256(result.read("probe.apk")).digest() != hashlib.sha256(APK.read_bytes()).digest():
+            raise SystemExit("Packaged engine differs from built APK")
+    archive_bytes = archive.read_bytes()
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+    archive.with_suffix(".zip.sha256").write_text(digest + "  " + archive.name + "\n", encoding="ascii")
+    manifest = None
+    if repository:
+        zip_url = f"https://github.com/{repository}/releases/download/{tag}/{archive.name}"
+        manifest = release_manifest(tag, zip_url, changelog, archive_bytes)
+        (out / "update.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"archive": str(archive), "bytes": archive.stat().st_size, "sha256": digest,
+                      "version": tag, "versionCode": code, "updateJson": update_json_url,
+                      "manifest": manifest}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--version", default="v0.3.0")
+    parser.add_argument("--repository", help="GitHub owner/repository; omit for a sideload-only ZIP")
+    parser.add_argument("--changelog", default="本机数据诊断模块更新")
+    args = parser.parse_args()
+    build(args.version, args.repository, args.changelog)

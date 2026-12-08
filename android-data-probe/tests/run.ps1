@@ -1,0 +1,17 @@
+$ErrorActionPreference = 'Stop'
+$projectDir = Split-Path $PSScriptRoot -Parent
+$jsonJar = Join-Path $PSScriptRoot 'lib\json-20240303.jar'
+if (!(Test-Path -LiteralPath $jsonJar)) {
+    New-Item -ItemType Directory -Force (Split-Path $jsonJar -Parent) | Out-Null
+    Invoke-WebRequest -Uri 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar' -OutFile $jsonJar
+}
+if ((Get-FileHash -LiteralPath $jsonJar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed') {
+    throw 'Test JSON dependency hash mismatch'
+}
+$classes = Join-Path $projectDir 'build\host-tests'
+New-Item -ItemType Directory -Force $classes | Out-Null
+$sources = @('Snapshot.java','ReportDiff.java','ReportFiles.java') | ForEach-Object { Join-Path $projectDir "src\local\xhs\dataprobe\$_" }
+& javac -encoding UTF-8 -cp $jsonJar -d $classes @sources (Join-Path $PSScriptRoot 'ProbeCoreTest.java')
+if ($LASTEXITCODE -ne 0) { throw 'Host test compilation failed' }
+& java -cp "$classes;$jsonJar" ProbeCoreTest
+if ($LASTEXITCODE -ne 0) { throw 'Host core tests failed' }
