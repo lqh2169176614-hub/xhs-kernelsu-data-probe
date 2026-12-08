@@ -9,6 +9,12 @@ export CLASSPATH="$MODDIR/probe.apk"
 mkdir -p "$STATE" || exit 1
 chmod 700 "$STATE"
 
+# Root workers must not inherit the Manager app's cached-process freezer group.
+case "${1:-report}" in run|job-run)
+  if [ -w /sys/fs/cgroup/cgroup.procs ]; then printf '%s\n' "$$" >/sys/fs/cgroup/cgroup.procs 2>/dev/null || :;fi
+  ;;
+esac
+
 alive() {
   [ -s "$LOCK/pid" ] || return 1
   WATCH_PID=$(cat "$LOCK/pid")

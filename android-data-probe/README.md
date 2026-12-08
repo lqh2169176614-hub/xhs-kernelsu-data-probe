@@ -1,4 +1,4 @@
-# 手机端本地数据诊断 v0.5.1
+# 手机端本地数据诊断 v0.6.0
 
 推荐使用最新 GitHub Release，见 [模块说明](../kernelsu-module/README.md)。模块内含 WebUI，可查看扫描进度、取消任务、对比缓存变化及手动导出。带有云更新地址的安装包可以通过 KernelSU Manager 检查更新；缺少地址的旧包需本地覆盖安装一次新版。
 
@@ -24,3 +24,5 @@ powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
 ```
 
 需要 JDK、Android SDK build-tools 36.0.0 及 android-36。主机核心测试、APK 编译和签名校验已完成，扫描引擎已在 Android 16 真机执行；具体互动解码和私信发送尚未实现。
+
+模块 v0.6.0 另含 App 进程内自动互动读取运行时及 DirectIngest 状态归一化。独立 APK 页面仍为原有结构诊断；自动识别请从 KernelSU 模块 WebUI 使用。

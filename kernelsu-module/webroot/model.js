@@ -11,6 +11,10 @@ export function installedInfo(installed,pending=''){
   const current=props(installed),next=props(pending),valid=current.id==='xhs_local_data_probe';
   return {status:valid?'ok':'metadata-unavailable',installedVersion:valid?current.version||'':'',updateConfigured:valid&&/^https:\/\//.test(current.updateJson||''),updateJson:valid?current.updateJson||'':'',rebootRequired:next.id==='xhs_local_data_probe'&&next.versionCode!==current.versionCode,pendingVersion:next.version||''};
 }
+export function readerCommand(action){
+  if(!['start','stop','report','export'].includes(action))throw Error('Unsupported direct-reader operation');
+  return `/system/bin/sh '${moduleRoot}/reader.sh' ${action}`;
+}
 function validJobId(id){return typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,39}$/.test(id);}
 export function noteJobStartCommand(action,config,jobId){
   if(!['catalog','configure','identities'].includes(action))throw Error('Unsupported note job');

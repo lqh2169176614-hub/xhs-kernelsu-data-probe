@@ -77,6 +77,9 @@ public final class NoteMonitor {
             !likes.matches("true|false")||!favorites.matches("true|false"))throw new IOException("invalid-note-config");
         int interval=Integer.parseInt(seconds);if(interval<10||interval>300)throw new IOException("interval-must-be-10-to-300");
         if("false".equals(likes)&&"false".equals(favorites))throw new IOException("choose-at-least-one-counter");
+        JSONObject direct=ReportFiles.read(file("direct-worker.json")),existing=ReportFiles.read(file("note-config.json"));
+        if(direct!=null&&"running".equals(direct.optString("state"))&&System.currentTimeMillis()-direct.optLong("updatedEpochMs")<15000&&existing!=null&&
+            (!owner.equals(existing.optString("ownerId"))||!note.equals(existing.optString("noteId"))))throw new IOException("stop-direct-reader-before-changing-note");
         if(!file("watch-stop").exists()){
             JSONObject active=ReportFiles.read(file("watch-status.json"));
             if(active!=null&&"watching".equals(active.optString("state"))&&System.currentTimeMillis()-active.optLong("updatedEpochMs")<65000)throw new IOException("stop-watcher-before-configuring");

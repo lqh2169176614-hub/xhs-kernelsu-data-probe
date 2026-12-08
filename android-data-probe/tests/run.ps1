@@ -10,8 +10,8 @@ if ((Get-FileHash -LiteralPath $jsonJar -Algorithm SHA256).Hash.ToLowerInvariant
 }
 $classes = Join-Path $projectDir 'build\host-tests'
 New-Item -ItemType Directory -Force $classes | Out-Null
-$sources = @('Snapshot.java','ReportDiff.java','ReportFiles.java','ReportView.java','ScanScope.java','ScanInventory.java','ModuleInfo.java','CloudUpdate.java','NoteCache.java','NoteCounterTracker.java','KnownAccountLookup.java','InteractionCacheProbe.java') | ForEach-Object { Join-Path $projectDir "src\local\xhs\dataprobe\$_" }
-& javac -encoding UTF-8 -cp $jsonJar -d $classes @sources (Join-Path $PSScriptRoot 'ProbeCoreTest.java') (Join-Path $PSScriptRoot 'NoteCounterTest.java') (Join-Path $PSScriptRoot 'InteractionCacheTest.java') (Join-Path $PSScriptRoot 'ScanInventoryTest.java') (Join-Path $PSScriptRoot 'ReportViewTest.java')
+$sources = @('Snapshot.java','ReportDiff.java','ReportFiles.java','ReportView.java','DirectState.java','ScanScope.java','ScanInventory.java','ModuleInfo.java','CloudUpdate.java','NoteCache.java','NoteCounterTracker.java','KnownAccountLookup.java','InteractionCacheProbe.java') | ForEach-Object { Join-Path $projectDir "src\local\xhs\dataprobe\$_" }
+& javac -encoding UTF-8 -cp $jsonJar -d $classes @sources (Join-Path $PSScriptRoot 'ProbeCoreTest.java') (Join-Path $PSScriptRoot 'NoteCounterTest.java') (Join-Path $PSScriptRoot 'InteractionCacheTest.java') (Join-Path $PSScriptRoot 'ScanInventoryTest.java') (Join-Path $PSScriptRoot 'ReportViewTest.java') (Join-Path $PSScriptRoot 'DirectStateTest.java')
 if ($LASTEXITCODE -ne 0) { throw 'Host test compilation failed' }
 & java -cp "$classes;$jsonJar" ProbeCoreTest
 if ($LASTEXITCODE -ne 0) { throw 'Host core tests failed' }
@@ -23,3 +23,5 @@ if ($LASTEXITCODE -ne 0) { throw 'Direct identity-source tests failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Inventory and module-info tests failed' }
 & java -cp "$classes;$jsonJar" ReportViewTest
 if ($LASTEXITCODE -ne 0) { throw 'Large report paging tests failed' }
+& java -cp "$classes;$jsonJar" DirectStateTest
+if ($LASTEXITCODE -ne 0) { throw 'Direct automatic-event state tests failed' }

@@ -1,6 +1,6 @@
 # 小红书本地数据诊断 · KernelSU
 
-手机端 KernelSU 模块，用于直接采样作者笔记缓存的点赞/收藏计数、检查互动缓存的数据来源。无需 ADB。数据库解析运行在用户态；本项目不是内核 LKM，不提供自动私信或规避平台检测的能力。
+手机端 KernelSU 模块，可从 App 原有数据服务自动读取点赞/收藏互动，并解析互动者的公开小红书号、昵称及内部用户 ID。当前适配小红书 9.57 / ARM64。运行无需 ADB，数据读取在 App 进程用户态；本项目不是新 LKM，当前没有自动私信，也不保证规避平台检测。
 
 [GitHub 仓库](https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe) · [最新模块下载](https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest)
 
@@ -20,15 +20,17 @@ v0.5.1 修复 WebUI 打开及选帖时的等待路径：按钮先初始化，笔
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
-node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs
+node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs kernelsu-module/tests/reader.test.mjs
 python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
-python kernelsu-module/build.py --version v0.5.1
+python kernelsu-module/build.py --version v0.6.0
 ```
 
 ZIP、SHA256、`update.json` 与 `changelog.md` 输出到 `kernelsu-module/dist/`。GitHub Actions 在推送版本标签时自动构建，先将资产上传到草稿 Release，再公开，避免更新清单提前指向未上传的 ZIP。已公开的版本不覆盖重发。
 
 ## 读取范围
+
+v0.6.0 的「自动识别点赞与收藏者」在手机内通过 KernelSU Root 与官方 Frida 注入运行时调用当前账号 App 的只读互动服务，再按返回的内部用户 ID 查询公开用户资料。只保存事件 ID、笔记 ID、动作、公开账号标识和昵称等白名单字段，不提取登录凭证或聊天正文。第一次完整读取建立历史基线，后续稳定事件 ID 自动去重。主 App 需保持运行；它退出、被冻结或网络不可用时不能保证实时读取。此功能不触发私信。
 
 原有数据库扫描以只读方式读取机主空间的数据库/缓存结构，先复制到模块私有快照目录，再打开副本。它保存表结构、有限范围的汇总计数及变化记录，不提取数据库记录字段值或聊天正文。扫描失败/不完整时不更新有效基线。
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,reportPageCommand,installedInfo,normalizeState,formatTime} from '../webroot/model.js';
+import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,reportPageCommand,installedInfo,normalizeState,formatTime} from '../webroot/model.js';
 test('root bridge permits only fixed operations',()=>{for(const action of ['start','cancel','status','report','export','info','update-check'])assert.match(operationCommand(action),/\/probe\.sh' (start|cancel|status|report|export|info|update-check)$/);for(const action of ['start; reboot','../../system','rm -rf /',null])assert.throws(()=>operationCommand(action));});
 test('unknown and interrupted states are not success',()=>{assert.equal(normalizeState({state:'other'}).name,'状态未知');assert.equal(normalizeState({state:'interrupted'}).running,false);assert.equal(normalizeState({state:'running'}).running,true);assert.equal(normalizeState({state:'partial'}).name,'扫描不完整');});
 test('report timestamps use Shanghai client timezone',()=>{assert.match(formatTime(Date.UTC(2026,11,8,0,0)),/08:00:00/);assert.equal(formatTime(NaN),'未知时间');});
@@ -36,4 +36,8 @@ test('background note jobs retain argument validation and fixed result paths',()
   for(const action of ['../report','run','send','catalog;reboot']){assert.throws(()=>noteJobStartCommand(action));assert.throws(()=>noteJobResultCommand(action));}
   assert.throws(()=>noteJobStartCommand('identities',{publicId:"';reboot"},'request-4'));
   assert.throws(()=>noteJobResultCommand('catalog','../previous-request'));
+});
+test('automatic reader exposes only fixed lifecycle commands',()=>{
+  for(const action of ['start','stop','report','export'])assert.match(readerCommand(action),new RegExp(`reader.sh' ${action}$`));
+  for(const action of ['send','../state','start;reboot',null])assert.throws(()=>readerCommand(action));
 });

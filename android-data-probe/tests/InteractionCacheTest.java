@@ -83,6 +83,15 @@ public class InteractionCacheTest {
         check(account.getJSONObject("knownAccount").getJSONArray("mappings").length()==1&&account.getJSONArray("candidates").length()==0,"account lookup may inspect a foreign-note profile without attributing that note's activity");
         check(scan(event(publicId,"like").toString(),publicId).getJSONArray("candidates").length()==0,"public numeric ID is never relabeled as an internal actor ID");
         check(scan(profile.toString()).getJSONObject("knownAccount").getString("lookupStatus").equals("not-requested"),"account mapping stays opt-in");
+        root=Files.createTempDirectory("xhs-interaction-rendering-resources-");
+        try{
+            for(String resource:new String[]{"lottie_network_cache","cronet_v114","xynet_v114","redintelligent","models","assets"})write(root.resolve(resource).resolve("huge-model.json"),new JSONArray().put(event(ACTOR,"like")).toString());
+            write(root.resolve("profile").resolve("public-profile"),profile.toString());
+            JSONObject result=new InteractionCacheProbe(OWNER,NOTE,publicId).scan(root.toFile());
+            check(result.getInt("filesRead")==1&&!result.getBoolean("budgetReached"),"rendering and model resources do not consume the business JSON scan budget");
+            check(result.getJSONArray("sourceFiles").length()==1&&result.getJSONArray("candidates").length()==0,"source inventory records real inspected files without converting model data to interactions");
+            check(result.getJSONObject("knownAccount").getJSONArray("mappings").length()==1,"profile mapping remains reachable after excluding unrelated resources");
+        }finally{remove(root);}
         System.out.println("PASS "+checks+" direct identity-source checks");
     }
 }

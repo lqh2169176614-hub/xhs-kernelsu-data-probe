@@ -1,8 +1,34 @@
-# KernelSU 本地数据诊断 v0.5.1
+# KernelSU 互动数据读取 v0.6.0
 
-此模块借助 KernelSU 的内核授权在手机上运行，通过私有数据库快照检查本地互动缓存。无需 ADB、电脑常驻或界面识别。它是 KernelSU 授权模块，数据库解析仍在用户态，尚不是新编写的 LKM 或自动私信成品。
+此模块通过 KernelSU 的内核授权运行，在 App 进程内直接读取结构化互动数据并解析公开小红书号、昵称，同时保留普通缓存诊断。运行无需 ADB、电脑常驻或界面识别。它是 Root 授权的用户态数据适配，不是新 LKM；当前没有私信发送。
+
+## v0.6.0 手机端自动互动识别
+
+已在 Android 16 / ARM64 / 小红书 9.57 真机打通 App 的 `MsgCenterServices.loadCollectData` 只读服务及用户公开资料服务。获得真实稳定事件 ID、笔记 ID、动作、点赞者内部 ID，再查询该 ID 对应的公开小红书号与昵称；不从计数猜身份，不识别图片或页面文字，也不复制登录凭证。适配依赖该 App 版本的类名与数据结构，其他版本未经验证。
+
+1. 打开主小红书，确保正确账号已登录。
+2. 回到模块 WebUI，读取并选择自己的笔记。
+3. 在「自动识别点赞与收藏者」点击「开始自动识别」。不需要填写已知用户号码。首次完整读取只建立历史基线，已有点赞不会显示为新事件。
+4. 返回并保持主小红书运行。识别程序在手机端按配置轮询，最低间隔 15 秒；通过稳定事件 ID 去重，新增互动自动写入本地状态。关闭 WebUI 不会停止；点击「停止识别」结束。
+5. WebUI 显示小红书号、昵称、内部 ID、互动类型以及历史/新增标记。「导出互动数据」手动导出完整记录。
+
+运行时使用官方 Frida 17.15.3 ARM64 注入程序与 Java bridge，只连接本机目标 App，不开启远程调试服务器，不隐藏工具、不绕过平台检测。KernelSU 管理本模块自己的工作进程，防止其随管理器进入缓存冻结组。App 本身被系统冻结、退出或网络不可用时，数据会延迟或停止更新；模块不会自动唤醒/重启 App，也不能承诺实时。
+
+点赞类型 6 与 App 返回的结构化标题已通过真机样例确认；收藏根据 App 直接返回的明确收藏动作标题分类，尚待新收藏真机样例验证。历史点赞样例已成功解析；新事件去重通过主机测试，分身新增点赞的服务端同步仍单独核对。当前不会发送私信。
+
+`state/direct-input.log` 是仅含白名单互动字段的手机端输出；`direct-state.json` 保存完整去重基线及事件；`direct-view.json` 为 WebUI 最近 50 条显示；`direct-worker.json` 保存工作进程状态。原始全部事件保留，显示分页不影响基线。开始、停止与重启识别不会补发历史记录。新选笔记会建立对应新基线。
+
+App 数据服务不是官方开放平台接口，版本变化或权限错误会明确报错，既有基线保持不变。不要把程序运行状态当作数据已成功同步，也不要把资料解析失败的内部 ID 伪装成公开小红书号。
 
 仓库需公开，才能让 KernelSU Manager 不登录 GitHub 直接读取更新清单和 ZIP。旧安装包若缺少 `updateJson`，需下载最新 Release 的模块 ZIP，从 KernelSU「从本地安装」覆盖一次并按提示重启；仅发布新版不能修改手机已经安装的旧包。
+
+## 先前缓存诊断的真机修正
+
+已连接 Android 16 手机验证 KernelSU Root。此前身份查找错误地遍历动画与模型文件，在读取有效业务数据前达到预算；本版排除这些资源，并在 `sourceFiles` 输出实际检查的业务文件和格式。修正后的本次真机扫描在配置范围内完整结束，已读取的普通 JSON 仍只有作者笔记计数，没有可验证的点赞者/收藏者身份。
+
+另修复云更新进程已经输出结果却被 Android 运行时线程留在后台的问题，命令输出后正常退出；真机重测已结束且没有遗留进程。实验性文件格式调查工具与用户报告仅保留在被 Git 忽略的本地诊断目录，不包含在模块包。
+
+数据诊断由手机端 KernelSU 授权的程序读取本地文件，解析在用户态。新 LKM、自动取得点赞者公开小红书号/昵称及私信尚未实现。本次使用 ADB 完成部署、启动和取回模块报告；运行模块本身不依赖电脑。
 
 ## v0.5.1 WebUI 无响应修复
 
@@ -22,7 +48,7 @@
 
 构建器现在默认保留 `module.prop` 配置的 GitHub 更新仓库；只有明确传 `--no-update` 才生成无更新地址的 ZIP。WebUI 显示真实安装版本、更新地址和待重启版本；配置了云更新时，打开页面会自动检查版本，也可点击「检查云更新」重试。检查失败会显示网络/HTTP 错误，模块不会静默替换或安装自己。
 
-若仍停留旧版或 WebUI 无法使用：下载最新 Release 的 `xhs-kernelsu-data-probe-v0.5.1.zip`，直接从 KernelSU 管理器本地安装覆盖，按提示重启后重新打开 WebUI 核对「已安装 v0.5.1」。不需要进入卡住的旧版 WebUI 操作。不要下载 Source code ZIP。
+若仍停留旧版或 WebUI 无法使用：下载最新 Release 的 `xhs-kernelsu-data-probe-v0.6.0.zip`，直接从 KernelSU 管理器本地安装覆盖，按提示重启后重新打开 WebUI 核对「已安装 v0.6.0」。不需要进入卡住的旧版 WebUI 操作。不要下载 Source code ZIP。
 
 本版没有更改独立互动候选 JSON 查找的现有限制，也没有取得已经验证的互动用户身份或实现私信发送。无数量上限指数据库结构扫描，不能把结构扫描完成当作互动识别完成。新版扫描及云检查尚未在此手机执行。
 
@@ -89,7 +115,7 @@ WebUI 的「笔记数据采样」直接读取 `cache/profile/public_posts/<作�
 
 ## 安装使用
 
-1. 将 `dist/xhs-kernelsu-data-probe-v0.5.1.zip` 复制到手机或从 GitHub Release 下载，在 KernelSU → 模块 → 本地安装；带有更新地址的安装包也可在管理器检查云更新。
+1. 将 `dist/xhs-kernelsu-data-probe-v0.6.0.zip` 复制到手机或从 GitHub Release 下载，在 KernelSU → 模块 → 本地安装；带有更新地址的安装包也可在管理器检查云更新。
 2. 按管理器提示完成安装/重启，解锁手机后打开本模块 WebUI。
 3. 点击「开始扫描」。第一次完整扫描建立有效基线。
 4. 让测试笔记产生一条新的点赞或收藏，并由小红书同步到手机，然后再次扫描。
@@ -133,7 +159,7 @@ WebUI 的「笔记数据采样」直接读取 `cache/profile/public_posts/<作�
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
-node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs
+node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs kernelsu-module/tests/reader.test.mjs
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
 python kernelsu-module/build.py
 ```
@@ -141,12 +167,12 @@ python kernelsu-module/build.py
 生成包含 GitHub 云更新地址的 Release ZIP：
 
 ```powershell
-python kernelsu-module/build.py --version v0.5.1
+python kernelsu-module/build.py --version v0.6.0
 ```
 
 GitHub Actions 在推送 `vMAJOR.MINOR.PATCH` 标签时运行测试、构建 APK 与 ZIP，并发布 ZIP、`update.json` 和 SHA256。新版本先递增语义化版本，再对对应代码提交打标签并推送。
 
-已通过 40 项快照核心检查、20 项笔记计数检查、36 项身份候选与账号对应检查、21 项源文件清单与云端版本检查、218 项大报告分页检查、14 项 WebUI 模型与交互回归测试、10 项发布清单测试、APK 编译/签名校验及 ZIP 内容完整性检查。已有主账号缓存样本回放未找到候选用户 ID。快照引擎和笔记计数读取/采样停止此前已在 Android 16 真机执行；新增身份查找及账号对应核对尚未在真机执行。经过验证的互动用户识别和私信发送仍未实现，完整 WebUI/安装设备回归待验证。
+已通过 40 项快照核心检查、20 项笔记计数检查、39 项身份候选与账号对应检查、21 项源文件清单与云端版本检查、218 项大报告分页检查、15 项直接事件状态检查、20 项 WebUI 模型、直接事件规范化与交互回归测试、10 项发布清单测试、APK 编译/签名校验及 ZIP 内容完整性检查。已有主账号缓存样本回放未找到候选用户 ID。快照引擎和笔记计数读取/采样停止此前已在 Android 16 真机执行；新增身份查找及账号对应核对尚未在真机执行。v0.6.0 的 App 进程内读取已在真机验证现有点赞者的内部 ID、公开小红书号与昵称，持续轮询未重复记账。分身新点赞未在服务端返回新增记录，收藏及新事件端到端仍待补充验证；私信发送尚未实现。
 
 主机测试使用 Maven Central 的 `org.json:json:20240303`，首次运行按固定 SHA256 下载，仅用于测试，不打进 APK。模块本地打包 KernelSU 官方 `kernelsu@3.3.0` WebUI 库及 Apache 2.0 许可副本，无 CDN。
 

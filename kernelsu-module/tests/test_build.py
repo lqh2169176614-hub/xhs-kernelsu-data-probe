@@ -88,8 +88,8 @@ class CloudReleaseTests(unittest.TestCase):
             apk = root / 'probe.apk'
             with zipfile.ZipFile(apk, 'w') as archive:
                 archive.writestr('AndroidManifest.xml', b'manifest')
-                archive.writestr('classes.dex', b' '.join((b'local/xhs/dataprobe/RootProbe;', b'local/xhs/dataprobe/Snapshot;', b'local/xhs/dataprobe/ReportDiff;', b'local/xhs/dataprobe/NoteMonitor;', b'local/xhs/dataprobe/InteractionCacheProbe;', b'local/xhs/dataprobe/KnownAccountLookup;', b'local/xhs/dataprobe/ScanInventory;', b'local/xhs/dataprobe/ModuleInfo;', b'local/xhs/dataprobe/CloudUpdate;', b'local/xhs/dataprobe/ReportView;', b'kernelEnvironment')))
-            with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), contextlib.redirect_stdout(io.StringIO()):
+                archive.writestr('classes.dex', b' '.join((b'local/xhs/dataprobe/RootProbe;', b'local/xhs/dataprobe/Snapshot;', b'local/xhs/dataprobe/ReportDiff;', b'local/xhs/dataprobe/NoteMonitor;', b'local/xhs/dataprobe/InteractionCacheProbe;', b'local/xhs/dataprobe/KnownAccountLookup;', b'local/xhs/dataprobe/ScanInventory;', b'local/xhs/dataprobe/ModuleInfo;', b'local/xhs/dataprobe/CloudUpdate;', b'local/xhs/dataprobe/ReportView;', b'local/xhs/dataprobe/DirectIngest;', b'local/xhs/dataprobe/DirectState;', b'kernelEnvironment')))
+            with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), patch.object(BUILD, 'runtime_binary', return_value=apk), contextlib.redirect_stdout(io.StringIO()):
                 BUILD.build('v0.3.0', 'alice/module', 'Test release notes')
             manifest = json.loads((module / 'dist/update.json').read_text(encoding='utf-8'))
             packaged = module / 'dist/xhs-kernelsu-data-probe-v0.3.0.zip'
@@ -115,9 +115,9 @@ class CloudReleaseTests(unittest.TestCase):
                 apk = root / 'probe.apk'
                 with zipfile.ZipFile(apk, 'w') as archive:
                     archive.writestr('AndroidManifest.xml', b'manifest')
-                    names = ('RootProbe', 'Snapshot', 'ReportDiff', 'NoteMonitor', 'InteractionCacheProbe', 'KnownAccountLookup', 'ScanInventory', 'ModuleInfo', 'CloudUpdate', 'ReportView')
+                    names = ('RootProbe', 'Snapshot', 'ReportDiff', 'NoteMonitor', 'InteractionCacheProbe', 'KnownAccountLookup', 'ScanInventory', 'ModuleInfo', 'CloudUpdate', 'ReportView', 'DirectIngest', 'DirectState')
                     archive.writestr('classes.dex', b' '.join([('local/xhs/dataprobe/' + name + ';').encode() for name in names] + [b'kernelEnvironment']))
-                with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), contextlib.redirect_stdout(io.StringIO()):
+                with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), patch.object(BUILD, 'runtime_binary', return_value=apk), contextlib.redirect_stdout(io.StringIO()):
                     BUILD.build(repository=repository, no_update=no_update)
                 with zipfile.ZipFile(module / 'dist/xhs-kernelsu-data-probe-v0.4.3.zip') as archive:
                     props = archive.read('module.prop').decode()

@@ -36,7 +36,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           powershell -NoProfile -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Snapshot tests failed' }
-          node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs
+          node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs kernelsu-module/tests/reader.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'WebUI model tests failed' }
           python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Cloud-update manifest tests failed' }

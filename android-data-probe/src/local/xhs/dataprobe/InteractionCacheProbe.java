@@ -29,6 +29,7 @@ public final class InteractionCacheProbe {
     private final KnownAccountLookup knownAccount;
     private final JSONArray candidates=new JSONArray();
     private final JSONArray schemas=new JSONArray();
+    private final JSONArray sourceFiles=new JSONArray();
     private final Set<String> seen=new HashSet<>();
     private File root;
     private int entries,files,jsonFiles,nodes,unstable,unsupported,oversized;
@@ -67,11 +68,16 @@ public final class InteractionCacheProbe {
                         byte[] data=stable(path.toFile());
                         if(data==null){unstable++;return FileVisitResult.CONTINUE;}
                         String text=new String(data,StandardCharsets.UTF_8).trim();
-                        if(!(text.startsWith("{")||text.startsWith("[")))return FileVisitResult.CONTINUE;
+                        if(!(text.startsWith("{")||text.startsWith("["))){
+                            sourceFiles.put(new JSONObject().put("path",root.toPath().relativize(path).toString().replace('\\','/')).put("sizeBytes",data.length).put("format","non-json-not-decoded"));
+                            return FileVisitResult.CONTINUE;
+                        }
                         if(!boundedJson(text)){unsupported++;return FileVisitResult.CONTINUE;}
                         JSONTokener tokener=new JSONTokener(text);Object value=tokener.nextValue();
                         if(tokener.nextClean()!=0){unsupported++;return FileVisitResult.CONTINUE;}
-                        jsonFiles++;walk(value,"$",null,null,0,root.toPath().relativize(path).toString().replace('\\','/'));
+                        String relative=root.toPath().relativize(path).toString().replace('\\','/');
+                        sourceFiles.put(new JSONObject().put("path",relative).put("sizeBytes",data.length).put("format",value instanceof JSONObject?"json-object":"json-array"));
+                        jsonFiles++;walk(value,"$",null,null,0,relative);
                     }catch(Limit error){limited=true;return FileVisitResult.TERMINATE;}
                      catch(Exception error){unsupported++;}
                     return FileVisitResult.CONTINUE;
@@ -86,6 +92,7 @@ public final class InteractionCacheProbe {
             .put("oversizedFiles",oversized)
             .put("budgetReached",limited).put("candidates",candidates).put("verifiedInteractionCount",0)
             .put("sourceSchemas",schemas).put("sourceSchemasTruncated",schemasTruncated)
+            .put("sourceFiles",sourceFiles).put("scopeRevision","business-json-without-rendering-model-resources/2")
             .put("knownAccount",knownAccount.result(candidates))
             .put("identityReadiness",candidates.length()>0?"candidates-require-source-verification":"no-supported-identity-records")
             .put("source","com.xingin.xhs:user0/cache").put("notificationAccess",false).put("screenRecognition",false)
@@ -95,6 +102,8 @@ public final class InteractionCacheProbe {
     static boolean excluded(String name) {
         String value=name.toLowerCase(Locale.ROOT);
         return value.length()>128||!value.matches("[a-z0-9_.-]+")||ScanScope.sensitive(value)||
+            value.matches(".*(lottie|animation|cronet|xynet|redintelligent|algorithm|model_cpp|image_manager|glide|webview).*")||
+            value.equals("models")||value.equals("resources")||value.equals("assets")||
             value.contains("notification")||value.contains("notify")||value.contains("notice")||value.contains("inbox")||
             value.contains("message")||value.contains("chat")||value.contains("msgdb")||value.contains("hedwig")||
             value.equals("im")||value.startsWith("im_")||value.equals("mmkv")||

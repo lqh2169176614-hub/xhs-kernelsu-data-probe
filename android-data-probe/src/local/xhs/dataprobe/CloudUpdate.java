@@ -39,6 +39,9 @@ public final class CloudUpdate {
             result.put("rebootRequired",installed.optBoolean("rebootRequired"));result.put("pendingVersion",installed.optString("pendingVersion"));
         }catch(Exception error){result=new JSONObject().put("status","error").put("remoteUpdateChecked",false).put("error",error.getClass().getSimpleName()+": "+error.getMessage());}
         System.out.println(result);
+        System.out.flush();
+        // Android networking may leave non-daemon runtime threads after main returns.
+        System.exit(0);
     }
     public static JSONObject validate(JSONObject manifest,long installedCode)throws Exception {
         return validate(manifest,installedCode,REPOSITORY);

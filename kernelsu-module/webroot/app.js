@@ -1,5 +1,5 @@
 import {exec} from './kernelsu.js';
-import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,reportPageCommand,installedInfo,normalizeState,formatTime,changeNames} from './model.js';
+import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,reportPageCommand,installedInfo,normalizeState,formatTime,changeNames} from './model.js';
 const byId=id=>document.getElementById(id);
 const bridge=typeof ksu!=='undefined'&&typeof ksu.exec==='function';
 let pending=false,refreshing=false,reportBusy=false,noteBusy=false,noteWatching=false,checkingCloudUpdate=false;
@@ -18,6 +18,28 @@ async function runFixed(command){
 }
 const call=action=>runFixed(operationCommand(action));
 const noteCall=(action,config)=>runFixed(noteCommand(action,config));
+const directCall=action=>runFixed(readerCommand(action));
+let directRefreshing=false,directStarting=false;
+async function refreshDirect(){
+  if(!bridge||directRefreshing)return;directRefreshing=true;
+  try{
+    const value=JSON.parse(await directCall('report'));let running=value.worker?.state==='running'&&Date.now()-(value.worker.updatedEpochMs||0)<15000;
+    byId('direct-status').textContent=running?'自动识别运行中':'识别已停止';
+    byId('direct-start').disabled=directStarting||running;byId('direct-stop').disabled=!running;
+    const snapshot=value.snapshot;if(!snapshot)return;
+    byId('direct-export').disabled=false;
+    byId('direct-summary').textContent=`当前互动 ${snapshot.latestEventCount||0} 条 · 建立基线后新增 ${snapshot.newEventCount||0} 条\n最近数据：${formatTime(snapshot.updatedEpochMs)} · ${snapshot.baselineEstablished?'历史基线已建立':'等待首次完整数据'}`;
+    if(snapshot.error)byId('direct-message').textContent=snapshot.error;
+    else if(running&&Date.now()-(snapshot.updatedEpochMs||0)>90000)byId('direct-message').textContent='数据暂未更新，请确认主小红书仍在运行且网络可用。';
+    else byId('direct-message').textContent='直接读取 App 结构化互动记录；历史记录不算新增，不发送私信。';
+    const events=byId('direct-events');events.replaceChildren();
+    for(const item of (snapshot.events||[]).slice().reverse()){
+      const row=node('div',`${item.nickname||'昵称未返回'} · 小红书号 ${item.redId||'资料待解析'} · ${item.kind==='like'?'点赞':'收藏'}`,'change');
+      row.append(node('small',`${item.isNew?'新增互动':'历史基线'} · ${formatTime(item.eventEpochMs)} · 内部 ID ${item.actorId}`));events.append(row);
+    }
+  }catch(error){byId('direct-message').textContent=error.message;}
+  finally{directRefreshing=false;}
+}
 async function noteJob(action,config){
   const jobId=Date.now().toString(36)+'-'+(++noteJobSequence);
   await runFixed(noteJobStartCommand(action,config,jobId));
@@ -163,12 +185,15 @@ byId('note-start').addEventListener('click',async()=>{if(noteBusy)return;noteBus
 byId('note-stop').addEventListener('click',async()=>{try{await noteCall('stop');noteMessage('已请求停止采样。');refreshNote();}catch(error){noteMessage(error.message);}});
 byId('identity-scan').addEventListener('click',async()=>{if(noteBusy)return;noteBusy=true;byId('identity-scan').disabled=true;try{const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteJob('configure',config);renderIdentities(await noteJob('identities',{publicId:byId('identity-known-id').value.trim()}));}catch(error){byId('identity-message').textContent=error.message;}finally{noteBusy=false;byId('identity-scan').disabled=false;refreshNote();}});
 byId('identity-export').addEventListener('click',async()=>{try{byId('identity-message').textContent='报告已导出：'+await noteCall('identity-export');}catch(error){byId('identity-message').textContent=error.message;}});
-for(const id of ['scan','cancel','export','report-load','note-load','note-stop','identity-scan','update-check'])byId(id).disabled=!bridge;
+byId('direct-start').addEventListener('click',async()=>{if(directStarting||noteBusy)return;directStarting=true;byId('direct-start').disabled=true;try{const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteJob('configure',config);await directCall('start');byId('direct-message').textContent='已请求启动，首次完整读取建立历史基线。';}catch(error){byId('direct-message').textContent=error.message;}finally{directStarting=false;refreshDirect();}});
+byId('direct-stop').addEventListener('click',async()=>{try{await directCall('stop');byId('direct-message').textContent='已请求停止自动识别。';}catch(error){byId('direct-message').textContent=error.message;}});
+byId('direct-export').addEventListener('click',async()=>{try{byId('direct-message').textContent='互动报告已导出：'+await directCall('export');}catch(error){byId('direct-message').textContent=error.message;}});
+for(const id of ['scan','cancel','export','report-load','note-load','note-stop','identity-scan','update-check','direct-start'])byId(id).disabled=!bridge;
 window.xhsWebUiReady=true;
 if(!bridge){byId('state').textContent='需要在 KernelSU 中打开';byId('phase').textContent='当前页面未连接模块接口。';}
 else{
   byId('state').textContent='模块界面已就绪';byId('phase').textContent='可开始扫描、取消后台任务或加载报告。';
-  setTimeout(()=>{refresh();refreshModuleInfo();},100);
-  async function poll(){try{if(document.visibilityState!=='hidden'){await refresh();if(noteWatching)await refreshNote();}}finally{setTimeout(poll,5000);}}
+  setTimeout(()=>{refresh();refreshModuleInfo();refreshDirect();},100);
+  async function poll(){try{if(document.visibilityState!=='hidden'){await refresh();if(noteWatching)await refreshNote();await refreshDirect();}}finally{setTimeout(poll,5000);}}
   setTimeout(poll,5000);
 }

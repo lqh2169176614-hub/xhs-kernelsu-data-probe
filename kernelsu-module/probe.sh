@@ -13,6 +13,11 @@ fi
 mkdir -p "$STATE" || exit 1
 chmod 700 "$STATE"
 
+case "${1:-run}" in run|update-run)
+  if [ -w /sys/fs/cgroup/cgroup.procs ]; then printf '%s\n' "$$" >/sys/fs/cgroup/cgroup.procs 2>/dev/null || :;fi
+  ;;
+esac
+
 write_status() {
   printf '{"state":"%s","phase":"%s","error":"%s"}\n' "$1" "$2" "$3" >"$STATE/status.json.tmp"
   mv -f "$STATE/status.json.tmp" "$STATE/status.json"
@@ -65,8 +70,12 @@ case "${1:-run}" in
   view-prepare)
     printf '{"state":"preparing"}\n' >"$STATE/view-status.json.tmp"
     mv -f "$STATE/view-status.json.tmp" "$STATE/view-status.json"
-    nohup /system/bin/app_process /system/bin local.xhs.dataprobe.ReportView --workdir "$STATE" </dev/null >"$STATE/report-view.log" 2>&1 &
+    nohup /system/bin/sh "$MODDIR/probe.sh" view-run </dev/null >"$STATE/report-view.log" 2>&1 &
     echo '{"requested":true}'
+    ;;
+  view-run)
+    if [ -w /sys/fs/cgroup/cgroup.procs ]; then printf '%s\n' "$$" >/sys/fs/cgroup/cgroup.procs 2>/dev/null || :;fi
+    /system/bin/app_process /system/bin local.xhs.dataprobe.ReportView --workdir "$STATE"
     ;;
   view-status)
     printf '{"status":'

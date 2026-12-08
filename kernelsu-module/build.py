@@ -5,6 +5,8 @@ import json
 import re
 import stat
 import zipfile
+import lzma
+from urllib.request import Request, urlopen
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,10 +14,28 @@ MODULE = Path(__file__).resolve().parent
 ROOT = MODULE.parent
 APK = ROOT / "android-data-probe" / "xhs-data-probe.apk"
 FILES = (
-    "customize.sh", "action.sh", "probe.sh", "notes.sh", "skip_mount",
+    "customize.sh", "action.sh", "probe.sh", "notes.sh", "reader.sh", "skip_mount",
     "webroot/index.html", "webroot/style.css", "webroot/boot.js", "webroot/app.js", "webroot/model.js",
     "webroot/kernelsu.js", "webroot/APACHE-2.0.txt", "webroot/THIRD_PARTY_NOTICES.md",
+    "reader/core.js", "reader/agent.js", "reader/java-bridge.js", "reader/FRIDA-LICENSE.txt",
 )
+RUNTIME_VERSION="17.15.3"
+RUNTIME_SHA256="c93b3331974cf125ac861ff2294ee96bf9e167b70018c0fe718a8263a9c5175b"
+
+
+def runtime_binary():
+    path=MODULE / "vendor" / "frida-inject"
+    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==RUNTIME_SHA256:
+        return path
+    path.parent.mkdir(parents=True,exist_ok=True)
+    name=f"frida-inject-{RUNTIME_VERSION}-android-arm64.xz"
+    request=Request(f"https://github.com/frida/frida/releases/download/{RUNTIME_VERSION}/{name}",headers={"User-Agent":"xhs-direct-reader-build"})
+    with urlopen(request,timeout=60) as response:
+        binary=lzma.decompress(response.read())
+    if hashlib.sha256(binary).hexdigest()!=RUNTIME_SHA256:
+        raise SystemExit("Pinned Android reader runtime SHA256 mismatch")
+    temporary=path.with_suffix(".tmp");temporary.write_bytes(binary);temporary.replace(path)
+    return path
 
 
 def version_code(version):
@@ -128,10 +148,12 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
         for marker in (b"local/xhs/dataprobe/RootProbe;", b"local/xhs/dataprobe/Snapshot;",
                        b"local/xhs/dataprobe/ReportDiff;", b"local/xhs/dataprobe/NoteMonitor;",
                        b"local/xhs/dataprobe/InteractionCacheProbe;", b"local/xhs/dataprobe/KnownAccountLookup;",
-                       b"local/xhs/dataprobe/ScanInventory;", b"local/xhs/dataprobe/ModuleInfo;", b"local/xhs/dataprobe/CloudUpdate;", b"local/xhs/dataprobe/ReportView;", b"kernelEnvironment"):
+                       b"local/xhs/dataprobe/ScanInventory;", b"local/xhs/dataprobe/ModuleInfo;", b"local/xhs/dataprobe/CloudUpdate;", b"local/xhs/dataprobe/ReportView;",
+                       b"local/xhs/dataprobe/DirectIngest;", b"local/xhs/dataprobe/DirectState;", b"kernelEnvironment"):
             if marker not in dex:
                 raise SystemExit("Rebuild APK with the current diagnostic engine")
 
+    runtime=runtime_binary()
     out = MODULE / "dist"
     out.mkdir(exist_ok=True)
     archive = out / f"xhs-kernelsu-data-probe-{tag}.zip"
@@ -153,8 +175,10 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
             info.compress_type = zipfile.ZIP_DEFLATED
             target.writestr(info, data)
         target.write(APK, "probe.apk")
+        info=zipfile.ZipInfo("reader/frida-inject");info.create_system=3;info.external_attr=(stat.S_IFREG | 0o755)<<16;info.compress_type=zipfile.ZIP_DEFLATED
+        target.writestr(info,runtime.read_bytes())
     with zipfile.ZipFile(archive) as result:
-        expected = set(FILES) | {"module.prop", "probe.apk"}
+        expected = set(FILES) | {"module.prop", "probe.apk", "reader/frida-inject"}
         if set(result.namelist()) != expected or result.testzip() is not None:
             raise SystemExit("Module archive verification failed")
         if hashlib.sha256(result.read("probe.apk")).digest() != hashlib.sha256(APK.read_bytes()).digest():
