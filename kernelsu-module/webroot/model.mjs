@@ -1,5 +1,5 @@
 export const moduleRoot='/data/adb/modules/xhs_local_data_probe';
-const allowed=new Set(['start','status','report','cancel','export']);
+const allowed=new Set(['start','status','report','cancel','export','info','update-check']);
 export function operationCommand(action){if(!allowed.has(action))throw Error('Unsupported module operation');return `/system/bin/sh '${moduleRoot}/probe.sh' ${action}`;}
 export function noteCommand(action,config){
   if(!['catalog','report','sample','start','stop','configure','identities','identity-report','identity-export'].includes(action))throw Error('Unsupported note operation');

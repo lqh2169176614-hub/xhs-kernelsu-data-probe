@@ -4,8 +4,8 @@ const byId=id=>document.getElementById(id);
 const bridge=typeof ksu!=='undefined'&&typeof ksu.exec==='function';
 let pending=false,report=null,lastReportStamp=0,refreshing=false;
 function node(tag,text,cls){const element=document.createElement(tag);if(text!==undefined)element.textContent=text;if(cls)element.className=cls;return element;}
-async function runFixed(command){let timer;try{const response=await Promise.race([exec(command),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('模块接口响应超时，请重新打开 WebUI')),10000))]);if(Number(response.errno)!==0)throw Error(response.stderr||response.stdout||'模块操作失败');return response.stdout.trim();}finally{clearTimeout(timer);}}
-async function call(action){return runFixed(operationCommand(action));}
+async function runFixed(command,timeoutMs=10000){let timer;try{const response=await Promise.race([exec(command),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('模块接口响应超时，请重新打开 WebUI')),timeoutMs))]);if(Number(response.errno)!==0)throw Error(response.stderr||response.stdout||'模块操作失败');return response.stdout.trim();}finally{clearTimeout(timer);}}
+async function call(action){return runFixed(operationCommand(action),action==='update-check'?30000:10000);}
 function message(text){byId('message').textContent=text;}
 function renderReport(value){
   report=value;lastReportStamp=value.createdEpochMs||0;
@@ -14,6 +14,7 @@ function renderReport(value){
   byId('time').textContent=value.createdEpochMs?formatTime(value.createdEpochMs):'尚未扫描';
   byId('conclusion').textContent=value.conclusion||'还没有报告。先开始一次扫描。';
   byId('coverage').textContent=value.status==='ok'?'本次扫描在配置范围内完成；缓存变化不代表已识别具体互动。':'本次结果不完整或未完成，不更新有效基线，请查看状态与错误信息。';
+  if(value.inventory){const inventory=value.inventory;byId('coverage').textContent+=` 候选源文件 ${inventory.selectedSourceFiles} 个，排队 ${inventory.queuedSourceFiles} 个，忽略资源/附属文件 ${inventory.ignoredFiles} 个。`;}
   byId('error').hidden=!value.error&&!value.persistenceError;
   byId('error').textContent=[value.error,value.persistenceError,...(value.notes||[])].filter(Boolean).join('\n');
   if(value.notes?.length){byId('error').hidden=false;}
@@ -43,6 +44,32 @@ byId('cancel').addEventListener('click',async()=>{try{message(await call('cancel
 byId('export').addEventListener('click',async()=>{try{message('报告已导出：'+await call('export'));}catch(error){message(error.message);}});
 if(!bridge){byId('state').textContent='需要在 KernelSU 中打开';byId('phase').textContent='当前是普通浏览器，未连接 Root 接口。';message('请在 KernelSU 模块页面点击本模块 WebUI。普通浏览器仅用于查看界面。');}
 else{await refresh();setInterval(refresh,2500);}
+
+let moduleUpdateConfigured=false;
+async function refreshModuleInfo(){
+  try{
+    const info=JSON.parse(await call('info'));
+    moduleUpdateConfigured=info.updateConfigured===true;
+    byId('module-version').textContent=info.status==='ok'?`已安装 ${info.installedVersion}`:'安装版本不可读';
+    byId('update-status').textContent=(info.rebootRequired?`待生效版本 ${info.pendingVersion}，请按管理器提示重启。 `:'')+(info.updateConfigured?'已配置管理器云更新地址；联网检查由 KernelSU 管理器执行。':'安装包未配置云更新地址，需要从下方下载新版 ZIP 覆盖安装。');
+    byId('update-endpoint').textContent=info.updateJson||'未配置更新地址';
+  }catch(error){byId('module-version').textContent='安装版本读取失败';byId('update-status').textContent=error.message;}
+}
+if(bridge)await refreshModuleInfo();
+byId('update-check').disabled=!bridge;
+let checkingCloudUpdate=false;
+async function checkCloudUpdate(){
+  if(checkingCloudUpdate)return;checkingCloudUpdate=true;
+  byId('update-check').disabled=true;byId('update-status').textContent='正在从 GitHub 检查最新版本…';
+  try{
+    const result=JSON.parse(await call('update-check'));
+    if(result.status==='error')throw Error(result.error||'无法读取云端版本');
+    byId('update-status').textContent=result.status==='update-available'?`云端 ${result.version}，本机 ${result.installedVersion}。请在 KernelSU 管理器更新，或下载模块 ZIP 后从本地安装。`:`本机版本不低于云端 ${result.version}。`;
+    if(result.rebootRequired)byId('update-status').textContent+=` 待生效 ${result.pendingVersion}，请按管理器提示重启。`;
+  }catch(error){byId('update-status').textContent='云更新检查失败：'+error.message+'。可打开下方下载页获取模块 ZIP。';}
+  finally{checkingCloudUpdate=false;byId('update-check').disabled=false;}
+}
+byId('update-check').addEventListener('click',checkCloudUpdate);
 
 let cachedNotes=[],noteBusy=false,noteRefreshBusy=false;
 function selectedNoteConfig(){
@@ -111,3 +138,4 @@ byId('identity-scan').addEventListener('click',async()=>{
 });
 byId('identity-export').addEventListener('click',async()=>{try{byId('identity-message').textContent='报告已导出：'+await noteCall('identity-export');}catch(error){byId('identity-message').textContent=error.message;}});
 if(bridge){byId('identity-scan').disabled=false;try{renderIdentities(JSON.parse(await noteCall('identity-report')));}catch(error){byId('identity-message').textContent=error.message;}}
+if(bridge&&moduleUpdateConfigured)checkCloudUpdate();

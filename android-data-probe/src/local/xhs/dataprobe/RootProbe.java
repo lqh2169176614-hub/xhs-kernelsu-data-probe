@@ -2,6 +2,8 @@ package local.xhs.dataprobe;
 
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.os.CancellationSignal;
+import android.os.OperationCanceledException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
@@ -12,23 +14,30 @@ import java.util.zip.GZIPInputStream;
 /** KernelSU-authorized metadata reader. Original databases are never passed to SQLite. */
 public final class RootProbe {
     private static final String SOURCE="/data/user/0/com.xingin.xhs";
-    private static final long TOTAL_BYTES=128L*1024*1024,FILE_BYTES=64L*1024*1024;
-    private final Set<String> visited=new HashSet<>();
+    private final CancellationSignal cancellation=new CancellationSignal();
     private final JSONObject report=new JSONObject();
     private final JSONArray databases=new JSONArray(),notes=new JSONArray(),other=new JSONArray(),opaque=new JSONArray();
-    private File base,work;private boolean partial;private long copied,deadline;private int examined,sqliteFiles,candidates;
+    private File base;private volatile File work;private boolean partial;private long copied;private int examined,sqliteFiles,candidates;
+    private volatile boolean finished;
 
-    public static void main(String[] args) {
-        Thread watchdog=new Thread(()->{try{Thread.sleep(50000);Runtime.getRuntime().halt(124);}catch(InterruptedException ignored){}} ,"scan-deadline");
-        watchdog.setDaemon(true);watchdog.start();
-        RootProbe probe=new RootProbe();probe.run(args);
-        System.out.println("XHS_PROBE_JSON:"+probe.report.toString());
+    public static void main(String[] args)throws Exception {
+        RootProbe probe=new RootProbe();
+        Thread cancelWatcher=new Thread(()->{
+            try{while(!probe.finished){if(probe.work!=null&&new File(probe.work,"cancel").exists()){probe.cancellation.cancel();break;}Thread.sleep(250);}}
+            catch(InterruptedException ignored){ }
+        },"scan-cancellation");
+        cancelWatcher.setDaemon(true);cancelWatcher.start();
+        try{probe.run(args);}finally{probe.finished=true;cancelWatcher.interrupt();}
+        Writer output=new BufferedWriter(new OutputStreamWriter(System.out,StandardCharsets.UTF_8));
+        output.write("XHS_PROBE_JSON:");ReportFiles.writeJson(output,probe.report);output.write('\n');output.flush();
     }
 
     private void run(String[] args) {
         String state="error";
         try {
             report.put("format","xhs-schema-probe/2");report.put("sourceId","com.xingin.xhs:user0");
+            report.put("scopeRevision","unlimited-source-inventory/4");
+            report.put("countLimit",JSONObject.NULL).put("timeLimitMs",JSONObject.NULL);
             report.put("createdEpochMs",System.currentTimeMillis());report.put("kernelEnvironment",kernelEnvironment());
             report.put("source","local-files-under-kernelsu-authorization");report.put("accessMode","private-snapshot-schema-and-aggregate-counts");
             report.put("recordValuesExtracted",false);report.put("networkUsed",false);report.put("sendsMessages",false);
@@ -37,22 +46,24 @@ public final class RootProbe {
             report.put("interactionCapability",new JSONObject().put("ready",false).put("sendingReady",false)
                 .put("reason","metadata-only-diagnostic; actor, note and action data are not yet available"));
             work=workspace(args);if(!work.mkdirs()&&!work.isDirectory())throw new IOException("state-directory-unavailable");
-            deadline=System.nanoTime()+40_000_000_000L;
             base=new File(SOURCE).getCanonicalFile();
             if(!base.isDirectory()||!base.canRead())throw new IOException("xhs-user0-data-unavailable");
             cleanOrphans();status("collect",0);
-            List<File> files=new ArrayList<>();collect(new File(base,"databases"),files,2);collect(new File(base,"files/mmkv"),files,0);
-            files.sort(Comparator.comparingInt(file->ScanScope.priority(relative(file))));
+            ScanInventory inventory=new ScanInventory(base,this::check);
+            inventory.scan();check();List<File> files=inventory.files();JSONObject inventoryInfo=inventory.summary();
+            report.put("inventory",inventoryInfo);
             report.put("scanScope","databases and selected business-related MMKV files; downloaded code/assets excluded");
-            if(files.size()>=400){partial=true;notes.put("达到 400 个文件扫描上限");}
+            if(inventory.incomplete())partial=true;
+            if(inventoryInfo.getInt("unreadablePaths")>0)notes.put("部分源目录或文件无法读取，详见 inventory.unreadablePaths");
             for(File file:files) {
                 check();String name=file.getName().toLowerCase(Locale.ROOT);
                 if(name.endsWith("-wal")||name.endsWith("-shm")||name.endsWith("-journal"))continue;
                 if(file.length()<16)continue;
                 examined++;status("snapshot",examined);
+                try {
                 if(!sqliteHeader(file)) {
-                    if(other.length()<40&&(name.endsWith(".db")||ScanScope.related(name)))other.put(relative(file));
-                    if(opaque.length()<40&&ScanScope.related(name)&&!ScanScope.sensitive(name)) {
+                    if(name.endsWith(".db")||ScanScope.related(name))other.put(relative(file));
+                    if(ScanScope.related(name)&&!ScanScope.sensitive(name)) {
                         JSONObject cache=new JSONObject();cache.put("path",relative(file));cache.put("sizeBytes",file.length());cache.put("modifiedMs",file.lastModified());
                         File wal=new File(file.getPath()+"-wal").getCanonicalFile();
                         if(Snapshot.inside(wal,base)&&wal.isFile()){cache.put("walSizeBytes",wal.length());cache.put("walModifiedMs",wal.lastModified());}
@@ -61,18 +72,16 @@ public final class RootProbe {
                     }
                     continue;
                 }
-                if(sqliteFiles>=24){partial=true;notes.put("达到 24 个数据库上限");break;}
-                if(file.length()>FILE_BYTES||copied>=TOTAL_BYTES){partial=true;notes.put("缓存超出临时快照大小限制："+relative(file));continue;}
                 sqliteFiles++;
                 JSONObject db=inspect(file);
-                if(databases.toString().length()+db.toString().length()>1_200_000){partial=true;notes.put("达到报告大小上限");break;}
                 databases.put(db);
+                }catch(Cancelled|OperationCanceledException error){throw error;}
+                 catch(Exception error){partial=true;notes.put("无法读取 "+relative(file)+"："+error.getClass().getSimpleName());}
             }
             state=partial?"partial":"ok";
             report.put("conclusion",opaque.length()>0?"发现非 SQLite 消息库或 MMKV 缓存，尚未解码为用户、笔记及互动事件；不能据此自动私信。":
                 candidates>0?"发现候选消息/互动缓存，可结合两次扫描对比。尚未识别具体点赞/收藏事件。":"本次未找到明确候选表；其他目录、格式和未同步数据不在此结论范围内。");
-        } catch(Cancelled error) {state="cancelled";put("error","scan-cancelled");}
-          catch(BudgetExceeded error) {state="partial";notes.put("达到 40 秒扫描时限，未更新有效基线");}
+        } catch(Cancelled|OperationCanceledException error) {state="cancelled";put("error","scan-cancelled");}
           catch(Exception error) {put("error",error.getClass().getSimpleName()+": "+safe(error.getMessage()));}
         put("status",state);put("filesExamined",examined);put("sqliteFiles",sqliteFiles);put("candidateTables",candidates);
         put("snapshotBytesCopied",copied);put("finishedEpochMs",System.currentTimeMillis());
@@ -89,7 +98,7 @@ public final class RootProbe {
 
     private JSONObject inspect(File file)throws Exception {
         JSONObject db=new JSONObject();db.put("path",relative(file));
-        try(Snapshot snapshot=Snapshot.capture(file,base,work,Math.min(FILE_BYTES,TOTAL_BYTES-copied))) {
+        try(Snapshot snapshot=Snapshot.capture(file,base,work,this::check)) {
             copied+=snapshot.bytes;check();
             JSONObject metadata=new JSONObject();metadata.put("sizeBytes",snapshot.sourceSize);metadata.put("modifiedMs",snapshot.sourceModified);
             metadata.put("walSizeBytes",snapshot.walSize);metadata.put("walModifiedMs",snapshot.walModified);metadata.put("changeCounter",snapshot.changeCounter);
@@ -99,45 +108,36 @@ public final class RootProbe {
                 database=SQLiteDatabase.openDatabase(snapshot.database.getPath(),null,SQLiteDatabase.OPEN_READONLY|SQLiteDatabase.NO_LOCALIZED_COLLATORS,corrupt->{ });
                 if(!database.isReadOnly())throw new IOException("snapshot-not-readonly");
                 JSONArray tables=new JSONArray();
-                try(Cursor names=database.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 61",null)) {
+                try(Cursor names=database.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",null,cancellation)) {
                     while(names.moveToNext()) {
-                        check();if(tables.length()>=60){partial=true;db.put("tablesTruncated",true);break;}
-                        String tableName=names.getString(0);if(tableName.length()>256){partial=true;continue;}
+                        check();String tableName=names.getString(0);
                         status("schema",examined);JSONObject table=new JSONObject();table.put("name",tableName);
                         JSONArray columns=new JSONArray();List<String> columnNames=new ArrayList<>();
-                        try(Cursor fields=database.rawQuery("PRAGMA table_info("+identifier(tableName)+")",null)) {
+                        try(Cursor fields=database.rawQuery("PRAGMA table_info("+identifier(tableName)+")",null,cancellation)) {
                             int column=fields.getColumnIndexOrThrow("name");
                             while(fields.moveToNext()) {
-                                if(columns.length()>=80){partial=true;table.put("columnsTruncated",true);break;}
-                                String field=fields.getString(column);if(field.length()>256){partial=true;continue;}columns.put(field);columnNames.add(field);
+                                check();String field=fields.getString(column);columns.put(field);columnNames.add(field);
                             }
                         }
                         table.put("columns",columns);boolean candidate=candidate(tableName,columnNames);table.put("candidate",candidate);
                         if(candidate) {
                             candidates++;check();
-                            try(Cursor count=database.rawQuery("SELECT count(*) FROM (SELECT 1 FROM "+identifier(tableName)+" LIMIT 10001)",null)) {
-                                if(count.moveToFirst()){long rows=count.getLong(0);table.put("rowCount",Math.min(rows,10000));table.put("rowCountCapped",rows>10000);table.put("hasRows",rows>0);}
-                            }catch(Exception error){partial=true;table.put("rowCheckError",error.getClass().getSimpleName());}
+                            try(Cursor count=database.rawQuery("SELECT count(*) FROM "+identifier(tableName),null,cancellation)) {
+                                if(count.moveToFirst()){long rows=count.getLong(0);table.put("rowCount",rows);table.put("rowCountCapped",false);table.put("hasRows",rows>0);}
+                            }catch(OperationCanceledException error){throw error;}
+                             catch(Exception error){partial=true;table.put("rowCheckError",error.getClass().getSimpleName());}
                         }
                         tables.put(table);
                     }
                 }
                 db.put("tables",tables);
             }finally{if(database!=null)database.close();}
-        }catch(Cancelled|BudgetExceeded error){throw error;}
+        }catch(Cancelled|OperationCanceledException error){throw error;}
          catch(Exception error){partial=true;db.put("error",error.getClass().getSimpleName()+": "+safe(error.getMessage()));}
         return db;
     }
 
-    private void collect(File directory,List<File> files,int depth)throws Exception {
-        check();if(depth<0||files.size()>=400)return;File actual=directory.getCanonicalFile();
-        if(!Snapshot.inside(actual,base)||!actual.isDirectory()||!visited.add(actual.getPath()))return;
-        File[] list=actual.listFiles();if(list==null){partial=true;return;}Arrays.sort(list,Comparator.comparing(File::getName));
-        for(File file:list){check();File resolved=file.getCanonicalFile();if(!Snapshot.inside(resolved,base))continue;
-            if(relative(resolved).startsWith("files/mmkv/")&&!ScanScope.selectedMmkv(resolved.getName()))continue;
-            if(resolved.isDirectory())collect(resolved,files,depth-1);else if(resolved.isFile())files.add(resolved);if(files.size()>=400)return;}
-    }
-    private void check()throws Exception{if(work!=null&&new File(work,"cancel").exists())throw new Cancelled();if(deadline>0&&System.nanoTime()>deadline)throw new BudgetExceeded();}
+    private void check()throws Cancelled{if(cancellation.isCanceled()||work!=null&&new File(work,"cancel").exists())throw new Cancelled();}
     private void status(String phase,int count)throws Exception {
         JSONObject value=new JSONObject();value.put("state","running");value.put("phase",phase);value.put("filesExamined",count);value.put("updatedEpochMs",System.currentTimeMillis());ReportFiles.write(new File(work,"status.json"),value);
     }
@@ -161,8 +161,7 @@ public final class RootProbe {
         if(lower.matches(".*(notification|notify|notice|interaction|praise|favorite|favourite|like_event|message|inbox).*"))return true;
         boolean actor=false,note=false,event=false;for(String column:columns){String c=column.toLowerCase(Locale.ROOT);actor|=c.matches(".*(user_?id|actor|sender|from_?uid|liker).*");note|=c.matches(".*(note_?id|item_?id|target_?id).*");event|=c.matches(".*(event_?type|action_?type|notification_?type).*");}return actor&&note&&event;
     }
-    private static final class Cancelled extends Exception { }
-    private static final class BudgetExceeded extends Exception { }
+    private static final class Cancelled extends IOException { }
 
     private static JSONObject kernelEnvironment()throws Exception {
         JSONObject result=new JSONObject();result.put("release",readSmallFile("/proc/sys/kernel/osrelease",8192));result.put("version",readSmallFile("/proc/version",16384));result.put("selinux",readSmallFile("/sys/fs/selinux/enforce",16));

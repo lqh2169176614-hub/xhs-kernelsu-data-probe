@@ -84,7 +84,26 @@ def render_module_prop(template, version, update_json_url=None):
     return "\n".join(props).rstrip() + "\n"
 
 
-def build(version=None, repository=None, changelog="本机数据诊断模块更新"):
+def configured_repository(template):
+    endpoint = next((line.split("=", 1)[1].strip() for line in template.splitlines() if line.startswith("updateJson=")), "")
+    if not endpoint:
+        return None
+    parts = _github_url(endpoint)
+    match = re.fullmatch(r"/([^/]+)/([^/]+)/releases/latest/download/update\.json", parts.path)
+    if not match:
+        raise ValueError("Configured update URL must point to this repository's latest update.json")
+    return f"{match[1]}/{match[2]}"
+
+
+def build(version=None, repository=None, changelog="本机数据诊断模块更新", no_update=False):
+    template = (MODULE / "module.prop").read_text(encoding="utf-8")
+    if no_update and repository:
+        raise SystemExit("--no-update and --repository cannot be combined")
+    if repository is None and not no_update:
+        try:
+            repository = configured_repository(template)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
     if repository:
         try:
             validate_repository(repository)
@@ -92,7 +111,6 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
             raise SystemExit(str(error)) from error
     if not APK.is_file():
         raise SystemExit("Build android-data-probe/xhs-data-probe.apk first")
-    template = (MODULE / "module.prop").read_text(encoding="utf-8")
     if version is None:
         version = next((line.split('=', 1)[1] for line in template.splitlines() if line.startswith('version=')), '')
     tag = "v" + version.removeprefix("v")
@@ -109,7 +127,8 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
         dex = apk.read("classes.dex")
         for marker in (b"local/xhs/dataprobe/RootProbe;", b"local/xhs/dataprobe/Snapshot;",
                        b"local/xhs/dataprobe/ReportDiff;", b"local/xhs/dataprobe/NoteMonitor;",
-                       b"local/xhs/dataprobe/InteractionCacheProbe;", b"local/xhs/dataprobe/KnownAccountLookup;", b"kernelEnvironment"):
+                       b"local/xhs/dataprobe/InteractionCacheProbe;", b"local/xhs/dataprobe/KnownAccountLookup;",
+                       b"local/xhs/dataprobe/ScanInventory;", b"local/xhs/dataprobe/ModuleInfo;", b"local/xhs/dataprobe/CloudUpdate;", b"kernelEnvironment"):
             if marker not in dex:
                 raise SystemExit("Rebuild APK with the current diagnostic engine")
 
@@ -159,7 +178,8 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", help="Defaults to the version in module.prop")
-    parser.add_argument("--repository", help="GitHub owner/repository; omit for a sideload-only ZIP")
+    parser.add_argument("--repository", help="GitHub owner/repository; defaults to the configured update repository")
+    parser.add_argument("--no-update", action="store_true", help="Explicitly build a sideload-only ZIP with no update endpoint")
     parser.add_argument("--changelog", default="本机数据诊断模块更新")
     args = parser.parse_args()
-    build(args.version, args.repository, args.changelog)
+    build(args.version, args.repository, args.changelog, args.no_update)

@@ -43,6 +43,12 @@ acquire_lock() {
 }
 
 case "${1:-run}" in
+  info)
+    /system/bin/app_process /system/bin local.xhs.dataprobe.ModuleInfo
+    ;;
+  update-check)
+    /system/bin/app_process /system/bin local.xhs.dataprobe.CloudUpdate
+    ;;
   start)
     if lock_alive; then echo 'A scan is already running.';exit 0;fi
     if ! command -v nohup >/dev/null 2>&1; then echo 'nohup is unavailable; use the module Action button.';exit 1;fi

@@ -21,9 +21,10 @@ import java.util.concurrent.TimeUnit;
 
 public final class MainActivity extends Activity {
     private TextView rootStatus, reportText, operationStatus;
-    private Button rootButton, scanButton, exportButton;
+    private Button rootButton, scanButton, exportButton,cancelButton;
     private String reportJson = "";
     private boolean busy = false;
+    private boolean scanning;
     private static final int SAVE_REPORT = 10;
     private static final int INK = 0xff233a32, MUTED = 0xff77867d, ACCENT = 0xffe8516b;
 
@@ -54,6 +55,14 @@ public final class MainActivity extends Activity {
         rootButton.setOnClickListener(v -> runCheck(false));
         scanButton = button("读取小红书缓存结构", statusCard);
         scanButton.setOnClickListener(v -> runCheck(true));
+        cancelButton=button("取消本次扫描",statusCard);cancelButton.setEnabled(false);
+        cancelButton.setOnClickListener(v -> {
+            cancelButton.setEnabled(false);operationStatus.setText("已请求取消扫描…");
+            new Thread(()->{
+                try{runRoot("touch "+quote(new File(getCacheDir(),"engine/cancel").getPath()),12);}
+                catch(Exception error){runOnUiThread(()->operationStatus.setText("取消请求失败："+error.getMessage()));}
+            },"cancel-scan").start();
+        });
         operationStatus = text("准备就绪", 12, MUTED, false);
         operationStatus.setPadding(0, dp(12), 0, 0); statusCard.addView(operationStatus);
 
@@ -81,7 +90,7 @@ public final class MainActivity extends Activity {
             File previous = new File(getFilesDir(), "schema-report.json");
             if (previous.isFile()) {
                 try (InputStream in = openFileInput(previous.getName())) {
-                    reportJson = new String(readAll(in, 2_000_000), StandardCharsets.UTF_8);
+                    reportJson = new String(readAll(in), StandardCharsets.UTF_8);
                     showReport(new JSONObject(reportJson), true);
                 }
             }
@@ -90,6 +99,7 @@ public final class MainActivity extends Activity {
 
     private void runCheck(boolean scan) {
         if (busy) return;
+        scanning=scan;
         setBusy(true);
         operationStatus.setText(scan ? "正在读取本地结构，请保持应用在前台…" : "正在检查 KernelSU 授权…");
         new Thread(() -> {
@@ -105,7 +115,7 @@ public final class MainActivity extends Activity {
                 String workspace = new File(getCacheDir(), "engine").getPath();
                 String command = "umask 077; mkdir -p " + quote(workspace) + "; rm -f " + quote(workspace + "/cancel") +
                     "; CLASSPATH=" + quote(apk) + " /system/bin/app_process /system/bin local.xhs.dataprobe.RootProbe --workdir " + quote(workspace);
-                String output = runRoot(command, 55);
+                String output = runRoot(command, 0);
                 String marker = "XHS_PROBE_JSON:";
                 int start = output.lastIndexOf(marker);
                 if (start < 0) throw new Exception("诊断进程未返回结构报告。请确认 KernelSU 授权正常，系统允许启动诊断进程。");
@@ -131,17 +141,18 @@ public final class MainActivity extends Activity {
             try (InputStream stream = process.getInputStream()) {
                 byte[] chunk = new byte[4096]; int count;
                 while ((count = stream.read(chunk)) >= 0) {
-                    if (captured.size() + count <= 2_000_000) captured.write(chunk, 0, count);
+                    captured.write(chunk, 0, count);
                 }
             } catch (Exception ignored) { }
         });
         reader.start();
         try {
-            if (!process.waitFor(seconds, TimeUnit.SECONDS)) {
+            if (seconds<=0)process.waitFor();
+            else if (!process.waitFor(seconds, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 throw new Exception("Root 命令超时。请检查 KernelSU 授权状态。");
             }
-            reader.join(1500);
+            reader.join();
             String result = new String(captured.toByteArray(), StandardCharsets.UTF_8).trim();
             if (process.exitValue() != 0) throw new Exception("Root 命令执行失败：" + result.substring(0, Math.min(result.length(), 400)));
             return result;
@@ -205,12 +216,13 @@ public final class MainActivity extends Activity {
 
     private void setBusy(boolean value) {
         busy = value; rootButton.setEnabled(!value); scanButton.setEnabled(!value);
+        cancelButton.setEnabled(value&&scanning);
         exportButton.setEnabled(!value && !reportJson.isEmpty());
     }
     private String quote(String text) { return "'" + text.replace("'", "'\\''") + "'"; }
-    private byte[] readAll(InputStream in, int limit) throws Exception {
+    private byte[] readAll(InputStream in) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(); byte[] buffer = new byte[4096]; int count;
-        while ((count = in.read(buffer)) >= 0) { if (bytes.size() + count > limit) throw new Exception("报告过大"); bytes.write(buffer, 0, count); }
+        while ((count = in.read(buffer)) >= 0) bytes.write(buffer, 0, count);
         return bytes.toByteArray();
     }
     private int dp(int n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }

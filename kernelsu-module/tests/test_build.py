@@ -88,7 +88,7 @@ class CloudReleaseTests(unittest.TestCase):
             apk = root / 'probe.apk'
             with zipfile.ZipFile(apk, 'w') as archive:
                 archive.writestr('AndroidManifest.xml', b'manifest')
-                archive.writestr('classes.dex', b' '.join((b'local/xhs/dataprobe/RootProbe;', b'local/xhs/dataprobe/Snapshot;', b'local/xhs/dataprobe/ReportDiff;', b'local/xhs/dataprobe/NoteMonitor;', b'local/xhs/dataprobe/InteractionCacheProbe;', b'local/xhs/dataprobe/KnownAccountLookup;', b'kernelEnvironment')))
+                archive.writestr('classes.dex', b' '.join((b'local/xhs/dataprobe/RootProbe;', b'local/xhs/dataprobe/Snapshot;', b'local/xhs/dataprobe/ReportDiff;', b'local/xhs/dataprobe/NoteMonitor;', b'local/xhs/dataprobe/InteractionCacheProbe;', b'local/xhs/dataprobe/KnownAccountLookup;', b'local/xhs/dataprobe/ScanInventory;', b'local/xhs/dataprobe/ModuleInfo;', b'local/xhs/dataprobe/CloudUpdate;', b'kernelEnvironment')))
             with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), contextlib.redirect_stdout(io.StringIO()):
                 BUILD.build('v0.3.0', 'alice/module', 'Test release notes')
             manifest = json.loads((module / 'dist/update.json').read_text(encoding='utf-8'))
@@ -100,6 +100,38 @@ class CloudReleaseTests(unittest.TestCase):
                 props = archive.read('module.prop').decode()
                 self.assertIn('versionCode=3000', props)
                 self.assertIn('updateJson=https://github.com/alice/module/releases/latest/download/update.json', props)
+
+    def test_default_build_keeps_cloud_update_and_only_explicit_no_update_removes_it(self):
+        for repository, no_update, expected in ((None, False, 'alice/module'), (None, True, None), ('bob/module', False, 'bob/module')):
+            with self.subTest(repository=repository, no_update=no_update), tempfile.TemporaryDirectory() as task_dir:
+                root = Path(task_dir)
+                module = root / 'module'
+                module.mkdir()
+                (module / 'module.prop').write_text('id=xhs_local_data_probe\nversion=v0.4.3\nupdateJson=https://github.com/alice/module/releases/latest/download/update.json\n', encoding='utf-8')
+                for filename in BUILD.FILES:
+                    target = module / filename
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text('#!/system/bin/sh\n' if filename.endswith('.sh') else 'fixture', encoding='utf-8')
+                apk = root / 'probe.apk'
+                with zipfile.ZipFile(apk, 'w') as archive:
+                    archive.writestr('AndroidManifest.xml', b'manifest')
+                    names = ('RootProbe', 'Snapshot', 'ReportDiff', 'NoteMonitor', 'InteractionCacheProbe', 'KnownAccountLookup', 'ScanInventory', 'ModuleInfo', 'CloudUpdate')
+                    archive.writestr('classes.dex', b' '.join([('local/xhs/dataprobe/' + name + ';').encode() for name in names] + [b'kernelEnvironment']))
+                with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), contextlib.redirect_stdout(io.StringIO()):
+                    BUILD.build(repository=repository, no_update=no_update)
+                with zipfile.ZipFile(module / 'dist/xhs-kernelsu-data-probe-v0.4.3.zip') as archive:
+                    props = archive.read('module.prop').decode()
+                if expected:
+                    self.assertIn(f'updateJson=https://github.com/{expected}/releases/latest/download/update.json', props)
+                    self.assertTrue((module / 'dist/update.json').exists())
+                else:
+                    self.assertNotIn('updateJson=', props)
+                    self.assertFalse((module / 'dist/update.json').exists())
+
+    def test_invalid_configured_endpoint_is_not_silently_packaged(self):
+        for endpoint in ('https://example.com/update.json', 'https://github.com/alice/module/archive/update.json'):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                BUILD.configured_repository('updateJson=' + endpoint)
 
 
 if __name__ == "__main__":

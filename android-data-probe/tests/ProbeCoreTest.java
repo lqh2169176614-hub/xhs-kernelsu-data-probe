@@ -43,8 +43,20 @@ public class ProbeCoreTest {
             check(partial.getInt("count")==0,"partial report cannot declare databases removed");check(!partial.getBoolean("complete"),"partial coverage marked");
             check(!ReportDiff.compare(report("partial",1),report("ok",2)).getBoolean("available"),"partial scan cannot serve as baseline");
             JSONObject different=report("ok",1).put("sourceId","another-package");check(!ReportDiff.compare(report("ok",1),different).getBoolean("available"),"source mismatch not compared");
+            check(!ReportDiff.compare(report("ok",1),report("ok",1).put("scopeRevision","filtered-source-inventory/3")).getBoolean("available"),"updated scan scope does not report excluded files as removed data");
             File state=new File(work,"status.json");ReportFiles.write(state,new JSONObject().put("state","running"));check("running".equals(ReportFiles.read(state).getString("state")),"atomic report persisted");
             ReportFiles.write(state,new JSONObject().put("state","ok"));check("ok".equals(ReportFiles.read(state).getString("state")),"atomic report replaced");
+            String large=new String(new char[2_100_000]).replace('\0','x');
+            ReportFiles.write(state,new JSONObject().put("escaped","line\nquote\"slash\\").put("nested",new JSONArray().put(new JSONObject().put("ok",true)).put(JSONObject.NULL)).put("payload",large));
+            JSONObject reloaded=ReportFiles.read(state);
+            check(reloaded!=null&&reloaded.getString("payload").length()==large.length(),"reports larger than the former 2 MB cap remain readable");
+            check(reloaded.getString("escaped").equals("line\nquote\"slash\\")&&reloaded.getJSONArray("nested").isNull(1),"streamed reports preserve escaping and nested null values");
+            final int[] copyChecks={0};
+            try(Snapshot full=Snapshot.capture(source,base,work,()->{copyChecks[0]++;})){check(full.bytes==source.length()+wal.length(),"unlimited snapshot copies the complete current source");}
+            check(copyChecks[0]>0,"unlimited snapshot remains cancellable during copying");
+            boolean copyCancelled=false;
+            try{Snapshot.capture(source,base,work,()->{throw new java.io.IOException("cancelled-copy");});}catch(java.io.IOException expected){copyCancelled="cancelled-copy".equals(expected.getMessage());}
+            check(copyCancelled&&new File(work,"snapshots").list().length==0,"cancellation during snapshot capture cleans private copies");
             Files.write(state.toPath(),"invalid".getBytes("UTF-8"));check(ReportFiles.read(state)==null,"malformed report rejected");
             check(ScanScope.related("msgDB"),"extensionless message store is reported");
             check(ScanScope.related("hedwig.db"),"non-SQLite messaging store is reported");

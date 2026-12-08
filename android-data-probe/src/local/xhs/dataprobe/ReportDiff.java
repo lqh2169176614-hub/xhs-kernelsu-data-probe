@@ -13,6 +13,9 @@ public final class ReportDiff {
            !previous.optString("sourceId").equals(current.optString("sourceId"))) {
             result.put("available",false);result.put("reason","首次有效扫描建立基线，下一次扫描后显示变化");return result;
         }
+        if(!previous.optString("scopeRevision").equals(current.optString("scopeRevision"))) {
+            result.put("available",false);result.put("reason","扫描范围已更新，本次完整扫描重新建立基线");return result;
+        }
         result.put("available",true);result.put("baselineEpochMs",previous.optLong("createdEpochMs"));
         result.put("complete", "ok".equals(current.optString("status")));
         JSONArray changes=new JSONArray();

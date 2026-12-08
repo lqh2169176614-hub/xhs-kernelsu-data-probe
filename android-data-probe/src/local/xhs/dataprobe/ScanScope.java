@@ -17,7 +17,14 @@ public final class ScanScope {
     }
 
     public static boolean selectedMmkv(String name) {
-        return related(name) && !sensitive(name) && !name.endsWith(".crc");
+        return related(name) && !sensitive(name) && !name.toLowerCase(Locale.ROOT).endsWith(".crc");
+    }
+
+    public static boolean selectedDatabase(String name) {
+        String lower=name.toLowerCase(Locale.ROOT);
+        if(sensitive(name)||lower.startsWith(".")||lower.matches(".*(-wal|-shm|-journal|\\.(crc|apk|dex|so|zip|png|jpg|jpeg|webp|mp4|mp3))$"))return false;
+        return lower.endsWith(".db")||lower.endsWith(".sqlite")||lower.endsWith(".sqlite3")||
+            related(name)||!lower.contains(".");
     }
 
     public static int priority(String relative) {

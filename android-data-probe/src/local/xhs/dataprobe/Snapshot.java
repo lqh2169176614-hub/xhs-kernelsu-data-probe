@@ -14,6 +14,7 @@ import java.util.UUID;
 
 /** Source files are read with file I/O only; SQLite is opened on this private copy. */
 public final class Snapshot implements AutoCloseable {
+    public interface Check { void run()throws IOException; }
     public final File database;
     public final long bytes, sourceSize, sourceModified, walSize, walModified, changeCounter;
     private final File directory, snapshotsRoot;
@@ -31,6 +32,12 @@ public final class Snapshot implements AutoCloseable {
     }
 
     public static Snapshot capture(File source, File base, File work, long limit) throws Exception {
+        return capture(source,base,work,limit,()->{});
+    }
+    public static Snapshot capture(File source,File base,File work,Check check)throws Exception {
+        return capture(source,base,work,-1,check);
+    }
+    private static Snapshot capture(File source,File base,File work,long limit,Check check)throws Exception {
         File main = source.getCanonicalFile(), wal = new File(source.getPath()+"-wal").getCanonicalFile();
         if (!inside(main, base) || !inside(wal, base)) throw new IOException("source-outside-package");
         File root = new File(work, "snapshots").getCanonicalFile();
@@ -44,12 +51,13 @@ public final class Snapshot implements AutoCloseable {
             dir.setReadable(true,true); dir.setWritable(true,true); dir.setExecutable(true,true);
             try {
                 Stamp before = Stamp.read(main), beforeWal = Stamp.read(wal);
-                if (before.size < 16 || before.size + beforeWal.size > limit) throw new IOException("snapshot-byte-limit");
+                check.run();
+                if (before.size < 16 || limit>=0&&before.size + beforeWal.size > limit) throw new IOException("snapshot-byte-limit");
                 long free = work.getUsableSpace();
-                if (free > 0 && free < before.size+beforeWal.size+16L*1024*1024) throw new IOException("insufficient-private-space");
+                if (free > 0 && free < before.size+beforeWal.size) throw new IOException("insufficient-private-space");
                 File copy = new File(dir,"database.db");
-                copyBounded(main,copy,before.size);
-                if (beforeWal.exists) copyBounded(wal,new File(dir,"database.db-wal"),beforeWal.size);
+                copyBounded(main,copy,before.size,check);
+                if (beforeWal.exists) copyBounded(wal,new File(dir,"database.db-wal"),beforeWal.size,check);
                 Stamp after = Stamp.read(main), afterWal = Stamp.read(wal);
                 if (!before.same(after) || !beforeWal.same(afterWal)) throw new IOException("source-changing-during-snapshot");
                 return new Snapshot(copy,dir,root,before,beforeWal);
@@ -72,12 +80,12 @@ public final class Snapshot implements AutoCloseable {
 
     @Override public void close() throws IOException { removePrivate(directory,snapshotsRoot); }
 
-    private static void copyBounded(File source,File target,long expected)throws IOException {
+    private static void copyBounded(File source,File target,long expected,Check check)throws IOException {
         // A growing WAL must not exhaust storage while Files.copy waits for EOF.
         try(InputStream input=Files.newInputStream(source.toPath(),java.nio.file.StandardOpenOption.READ,java.nio.file.LinkOption.NOFOLLOW_LINKS);
             OutputStream output=Files.newOutputStream(target.toPath(),java.nio.file.StandardOpenOption.CREATE_NEW)) {
             byte[] buffer=new byte[65536];long left=expected;
-            while(left>0){int count=input.read(buffer,0,(int)Math.min(left,buffer.length));if(count<0)throw new IOException("source-changing-during-snapshot");output.write(buffer,0,count);left-=count;}
+            while(left>0){check.run();int count=input.read(buffer,0,(int)Math.min(left,buffer.length));if(count<0)throw new IOException("source-changing-during-snapshot");output.write(buffer,0,count);left-=count;}
             if(input.read()!=-1)throw new IOException("source-changing-during-snapshot");
         }
     }
