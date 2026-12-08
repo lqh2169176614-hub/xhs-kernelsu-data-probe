@@ -19,7 +19,7 @@ powershell -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
 node --test kernelsu-module/tests/model.test.mjs
 python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
-python kernelsu-module/build.py --version v0.3.0 --repository lqh2169176614-hub/xhs-kernelsu-data-probe
+python kernelsu-module/build.py --version v0.3.1 --repository lqh2169176614-hub/xhs-kernelsu-data-probe
 ```
 
 ZIP、SHA256、`update.json` 与 `changelog.md` 输出到 `kernelsu-module/dist/`。GitHub Actions 在推送版本标签时自动构建，先将资产上传到草稿 Release，再公开，避免更新清单提前指向未上传的 ZIP。已公开的版本不覆盖重发。

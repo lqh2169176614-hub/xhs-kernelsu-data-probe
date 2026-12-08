@@ -15,7 +15,7 @@ public final class RootProbe {
     private static final long TOTAL_BYTES=128L*1024*1024,FILE_BYTES=64L*1024*1024;
     private final Set<String> visited=new HashSet<>();
     private final JSONObject report=new JSONObject();
-    private final JSONArray databases=new JSONArray(),notes=new JSONArray(),other=new JSONArray();
+    private final JSONArray databases=new JSONArray(),notes=new JSONArray(),other=new JSONArray(),opaque=new JSONArray();
     private File base,work;private boolean partial;private long copied,deadline;private int examined,sqliteFiles,candidates;
 
     public static void main(String[] args) {
@@ -33,12 +33,17 @@ public final class RootProbe {
             report.put("source","local-files-under-kernelsu-authorization");report.put("accessMode","private-snapshot-schema-and-aggregate-counts");
             report.put("recordValuesExtracted",false);report.put("networkUsed",false);report.put("sendsMessages",false);
             report.put("databases",databases);report.put("notes",notes);report.put("otherFileTypes",other);
+            report.put("opaqueCaches",opaque);
+            report.put("interactionCapability",new JSONObject().put("ready",false).put("sendingReady",false)
+                .put("reason","metadata-only-diagnostic; actor, note and action data are not yet available"));
             work=workspace(args);if(!work.mkdirs()&&!work.isDirectory())throw new IOException("state-directory-unavailable");
             deadline=System.nanoTime()+40_000_000_000L;
             base=new File(SOURCE).getCanonicalFile();
             if(!base.isDirectory()||!base.canRead())throw new IOException("xhs-user0-data-unavailable");
             cleanOrphans();status("collect",0);
-            List<File> files=new ArrayList<>();collect(new File(base,"databases"),files,2);collect(new File(base,"files"),files,3);
+            List<File> files=new ArrayList<>();collect(new File(base,"databases"),files,2);collect(new File(base,"files/mmkv"),files,0);
+            files.sort(Comparator.comparingInt(file->ScanScope.priority(relative(file))));
+            report.put("scanScope","databases and selected business-related MMKV files; downloaded code/assets excluded");
             if(files.size()>=400){partial=true;notes.put("达到 400 个文件扫描上限");}
             for(File file:files) {
                 check();String name=file.getName().toLowerCase(Locale.ROOT);
@@ -46,7 +51,14 @@ public final class RootProbe {
                 if(file.length()<16)continue;
                 examined++;status("snapshot",examined);
                 if(!sqliteHeader(file)) {
-                    if(other.length()<40&&(name.endsWith(".db")||name.contains("message")||name.contains("notification")))other.put(relative(file));
+                    if(other.length()<40&&(name.endsWith(".db")||ScanScope.related(name)))other.put(relative(file));
+                    if(opaque.length()<40&&ScanScope.related(name)&&!ScanScope.sensitive(name)) {
+                        JSONObject cache=new JSONObject();cache.put("path",relative(file));cache.put("sizeBytes",file.length());cache.put("modifiedMs",file.lastModified());
+                        File wal=new File(file.getPath()+"-wal").getCanonicalFile();
+                        if(Snapshot.inside(wal,base)&&wal.isFile()){cache.put("walSizeBytes",wal.length());cache.put("walModifiedMs",wal.lastModified());}
+                        String type=relative(file).startsWith("files/mmkv/")?"mmkv-not-decoded":"non-sqlite-possibly-encrypted";
+                        cache.put("format",type);cache.put("eventDecodingReady",false);opaque.put(cache);
+                    }
                     continue;
                 }
                 if(sqliteFiles>=24){partial=true;notes.put("达到 24 个数据库上限");break;}
@@ -57,7 +69,8 @@ public final class RootProbe {
                 databases.put(db);
             }
             state=partial?"partial":"ok";
-            report.put("conclusion",candidates>0?"发现候选消息/互动缓存，可结合两次扫描对比。尚未识别具体点赞/收藏事件。":"本次未找到明确候选表；其他目录、格式和未同步数据不在此结论范围内。");
+            report.put("conclusion",opaque.length()>0?"发现非 SQLite 消息库或 MMKV 缓存，尚未解码为用户、笔记及互动事件；不能据此自动私信。":
+                candidates>0?"发现候选消息/互动缓存，可结合两次扫描对比。尚未识别具体点赞/收藏事件。":"本次未找到明确候选表；其他目录、格式和未同步数据不在此结论范围内。");
         } catch(Cancelled error) {state="cancelled";put("error","scan-cancelled");}
           catch(BudgetExceeded error) {state="partial";notes.put("达到 40 秒扫描时限，未更新有效基线");}
           catch(Exception error) {put("error",error.getClass().getSimpleName()+": "+safe(error.getMessage()));}
@@ -121,6 +134,7 @@ public final class RootProbe {
         if(!Snapshot.inside(actual,base)||!actual.isDirectory()||!visited.add(actual.getPath()))return;
         File[] list=actual.listFiles();if(list==null){partial=true;return;}Arrays.sort(list,Comparator.comparing(File::getName));
         for(File file:list){check();File resolved=file.getCanonicalFile();if(!Snapshot.inside(resolved,base))continue;
+            if(relative(resolved).startsWith("files/mmkv/")&&!ScanScope.selectedMmkv(resolved.getName()))continue;
             if(resolved.isDirectory())collect(resolved,files,depth-1);else if(resolved.isFile())files.add(resolved);if(files.size()>=400)return;}
     }
     private void check()throws Exception{if(work!=null&&new File(work,"cancel").exists())throw new Cancelled();if(deadline>0&&System.nanoTime()>deadline)throw new BudgetExceeded();}

@@ -1,6 +1,6 @@
-# 手机端本地数据诊断 v0.2.0
+# 手机端本地数据诊断 v0.3.1
 
-推荐使用 `kernelsu-module/dist/xhs-kernelsu-data-probe-v0.2.0.zip`，见 [模块说明](../kernelsu-module/README.md)。模块内含 WebUI，可查看扫描进度、取消任务、对比缓存变化及手动导出。
+推荐使用最新 GitHub Release，见 [模块说明](../kernelsu-module/README.md)。模块内含 WebUI，可查看扫描进度、取消任务、对比缓存变化及手动导出。已安装 v0.3.0 可以通过 KernelSU Manager 更新。
 
 独立 `xhs-data-probe.apk` 也已更新：安装后在 KernelSU 为「小红书本机数据诊断」授予 Root，即可运行结构诊断并导出报告。独立 APK 使用自己的私有基线，不与模块共享状态。
 
@@ -15,4 +15,4 @@ powershell -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
 ```
 
-需要 JDK、Android SDK build-tools 36.0.0 及 android-36。主机核心测试、APK 编译和签名校验已完成，手机实际运行仍待验证。
+需要 JDK、Android SDK build-tools 36.0.0 及 android-36。主机核心测试、APK 编译和签名校验已完成，扫描引擎已在 Android 16 真机执行；具体互动解码和私信发送尚未实现。

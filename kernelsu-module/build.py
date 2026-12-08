@@ -84,7 +84,7 @@ def render_module_prop(template, version, update_json_url=None):
     return "\n".join(props).rstrip() + "\n"
 
 
-def build(version="v0.3.0", repository=None, changelog="本机数据诊断模块更新"):
+def build(version=None, repository=None, changelog="本机数据诊断模块更新"):
     if repository:
         try:
             validate_repository(repository)
@@ -92,10 +92,12 @@ def build(version="v0.3.0", repository=None, changelog="本机数据诊断模块
             raise SystemExit(str(error)) from error
     if not APK.is_file():
         raise SystemExit("Build android-data-probe/xhs-data-probe.apk first")
+    template = (MODULE / "module.prop").read_text(encoding="utf-8")
+    if version is None:
+        version = next((line.split('=', 1)[1] for line in template.splitlines() if line.startswith('version=')), '')
     tag = "v" + version.removeprefix("v")
     try:
         code = version_code(tag)
-        template = (MODULE / "module.prop").read_text(encoding="utf-8")
         update_json_url = f"https://github.com/{repository}/releases/latest/download/update.json" if repository else None
         module_prop = render_module_prop(template, tag, update_json_url).encode("utf-8")
     except ValueError as error:
@@ -155,7 +157,7 @@ def build(version="v0.3.0", repository=None, changelog="本机数据诊断模块
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", default="v0.3.0")
+    parser.add_argument("--version", help="Defaults to the version in module.prop")
     parser.add_argument("--repository", help="GitHub owner/repository; omit for a sideload-only ZIP")
     parser.add_argument("--changelog", default="本机数据诊断模块更新")
     args = parser.parse_args()

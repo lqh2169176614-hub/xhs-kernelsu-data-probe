@@ -53,7 +53,8 @@ jobs:
           RELEASE_VERSION: ${{ github.ref_name }}
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
-          python kernelsu-module/build.py --version "$env:RELEASE_VERSION" --repository "$env:RELEASE_REPOSITORY" --changelog '本机数据诊断模块更新；请查看仓库说明。'
+          $notes = Get-Content -Raw -Encoding UTF8 kernelsu-module/CHANGELOG.md
+          python kernelsu-module/build.py --version "$env:RELEASE_VERSION" --repository "$env:RELEASE_REPOSITORY" --changelog "$notes"
           if ($LASTEXITCODE -ne 0) { throw 'Module ZIP/update manifest build failed' }
 
       - name: Verify version and update endpoint

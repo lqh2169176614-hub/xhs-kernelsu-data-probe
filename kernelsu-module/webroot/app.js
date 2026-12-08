@@ -28,6 +28,7 @@ function renderReport(value){
   else for(const db of value.databases){const block=node('details',undefined,'db');block.append(node('summary',db.path));
     if(db.error)block.append(node('p',db.error,'error'));
     for(const table of db.tables||[]){const row=node('div',undefined,'table');row.append(node('strong',table.name));if(table.candidate)row.append(node('span','候选','candidate'));row.append(node('div',(table.columns||[]).join(', '),'columns'));if(table.rowCount!==undefined)row.append(node('p',`汇总计数 ${table.rowCount}${table.rowCountCapped?'+':''} · 未提取记录字段值`));if(table.rowCheckError)row.append(node('p',`计数失败：${table.rowCheckError}`));block.append(row);}list.append(block);}
+  for(const cache of value.opaqueCaches||[]){const block=node('details',undefined,'db');block.append(node('summary',cache.path+' · 尚未解码'));block.append(node('p',`${cache.format} · ${cache.sizeBytes} 字节`));block.append(node('p','仅记录文件元数据，尚不能读取互动用户或触发私信。'));list.append(block);}
   byId('export').disabled=!bridge||!value.createdEpochMs;
 }
 async function refresh(){

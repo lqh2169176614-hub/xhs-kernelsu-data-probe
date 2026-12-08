@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'"><title>本机数据诊断</title><link rel="stylesheet" href="style.css"></head><body>
 <main><div class="eyebrow">KERNELSU · LOCAL DATA WORKSPACE</div><h1>本机数据诊断<span>.</span></h1><p class="lead">确认缓存来源，查看两次扫描之间的变化。</p>
-<section class="state"><span class="dot"></span><div><strong id="state">正在连接 KernelSU</strong><p id="phase">初始化模块接口</p></div><span class="tag">v0.3.0</span></section>
+<section class="state"><span class="dot"></span><div><strong id="state">正在连接 KernelSU</strong><p id="phase">初始化模块接口</p></div><span class="tag">v0.3.1</span></section>
 <section class="card cloud-card"><div class="card-head"><div><h2>云端版本更新</h2><span class="update-pill">KernelSU Manager 原生更新</span></div><a href="https://kernelsu.org/guide/module.html" target="_blank" rel="noopener noreferrer">更新说明 ↗</a></div><p>发布包配置 updateJson 后，KernelSU 管理器会检查新版本，并在模块卡片显示更新入口。查看版本和更新时需要联网。</p><p class="help">更新包经 HTTPS 下载；请在 KernelSU 管理器中核对版本、说明并确认安装。此 WebUI 不会自行替换模块。</p></section>
 <div class="actions"><button id="scan" class="primary" disabled>开始扫描</button><button id="cancel" disabled>取消扫描</button><button id="export" disabled>导出报告</button></div>
 <p id="message" class="message" role="status"></p>

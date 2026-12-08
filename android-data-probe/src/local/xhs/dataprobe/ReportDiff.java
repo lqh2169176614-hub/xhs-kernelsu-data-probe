@@ -38,6 +38,13 @@ public final class ReportDiff {
             if("ok".equals(current.optString("status")))for(String name:ot.keySet())if(!nt.containsKey(name))changes.put(change(path,"table-removed",name,null));
         }
         if("ok".equals(current.optString("status")))for(String path:old.keySet())if(!next.containsKey(path))changes.put(change(path,"database-removed",null,null));
+        Map<String,JSONObject> oldCaches=cacheMap(previous),nextCaches=cacheMap(current);
+        for(Map.Entry<String,JSONObject> cache:nextCaches.entrySet()) {
+            JSONObject before=oldCaches.get(cache.getKey()),after=cache.getValue();
+            if(before==null)changes.put(change(cache.getKey(),"opaque-cache-added",null,null));
+            else if(!same(before,after,"sizeBytes")||!same(before,after,"modifiedMs")||!same(before,after,"walSizeBytes")||!same(before,after,"walModifiedMs"))changes.put(change(cache.getKey(),"opaque-cache-metadata-changed",null,null));
+        }
+        if("ok".equals(current.optString("status")))for(String path:oldCaches.keySet())if(!nextCaches.containsKey(path))changes.put(change(path,"opaque-cache-removed",null,null));
         result.put("changes",changes);result.put("count",changes.length());
         result.put("interpretation","仅为本地缓存结构、文件元数据或计数变化，不代表已识别新增点赞或收藏");return result;
     }
@@ -52,5 +59,9 @@ public final class ReportDiff {
     private static Map<String,JSONObject> tableMap(JSONObject db){
         Map<String,JSONObject> map=new LinkedHashMap<>();JSONArray list=db.optJSONArray("tables");
         if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item!=null)map.put(item.optString("name"),item);}return map;
+    }
+    private static Map<String,JSONObject> cacheMap(JSONObject report){
+        Map<String,JSONObject> map=new LinkedHashMap<>();JSONArray list=report.optJSONArray("opaqueCaches");
+        if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item!=null)map.put(item.optString("path"),item);}return map;
     }
 }

@@ -7,4 +7,4 @@ export function normalizeState(value){
   return {name:names[value?.state]||'状态未知',phase:phases[value?.phase]||value?.phase||'',running:value?.state==='running',error:value?.error||''};
 }
 export function formatTime(epoch){if(!Number.isFinite(epoch)||epoch<=0)return '未知时间';return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(epoch));}
-export const changeNames={'database-added':'新增数据库','database-removed':'数据库不再出现','table-added':'新增表','table-removed':'表不再出现','columns-changed':'字段结构变化','candidate-count-changed':'候选表汇总计数变化','file-metadata-changed':'缓存文件元数据变化'};
+export const changeNames={'database-added':'新增数据库','database-removed':'数据库不再出现','table-added':'新增表','table-removed':'表不再出现','columns-changed':'字段结构变化','candidate-count-changed':'候选表汇总计数变化','file-metadata-changed':'缓存文件元数据变化','opaque-cache-added':'发现未解码缓存','opaque-cache-metadata-changed':'未解码缓存元数据变化','opaque-cache-removed':'未解码缓存不再出现'};

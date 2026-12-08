@@ -1,6 +1,7 @@
 import local.xhs.dataprobe.Snapshot;
 import local.xhs.dataprobe.ReportDiff;
 import local.xhs.dataprobe.ReportFiles;
+import local.xhs.dataprobe.ScanScope;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
@@ -45,6 +46,20 @@ public class ProbeCoreTest {
             File state=new File(work,"status.json");ReportFiles.write(state,new JSONObject().put("state","running"));check("running".equals(ReportFiles.read(state).getString("state")),"atomic report persisted");
             ReportFiles.write(state,new JSONObject().put("state","ok"));check("ok".equals(ReportFiles.read(state).getString("state")),"atomic report replaced");
             Files.write(state.toPath(),"invalid".getBytes("UTF-8"));check(ReportFiles.read(state)==null,"malformed report rejected");
+            check(ScanScope.related("msgDB"),"extensionless message store is reported");
+            check(ScanScope.related("hedwig.db"),"non-SQLite messaging store is reported");
+            check(!ScanScope.selectedMmkv("notification_authorization"),"authorization cache excluded");
+            check(!ScanScope.selectedMmkv("login_user_info_kv"),"login cache excluded");
+            check(!ScanScope.selectedMmkv("notification_frequency.crc"),"MMKV sidecar excluded");
+            check(ScanScope.selectedMmkv("im_badge_cache_test"),"business metadata selected");
+            check(ScanScope.priority("databases/msgDB")<ScanScope.priority("databases/advert_emitter.sqlite"),"message diagnostics prioritized over advertising cache");
+            JSONObject previousCache=report("ok",1).put("opaqueCaches",new JSONArray().put(new JSONObject().put("path","databases/msgDB").put("sizeBytes",1024).put("modifiedMs",10)));
+            JSONObject currentCache=report("ok",1).put("opaqueCaches",new JSONArray().put(new JSONObject().put("path","databases/msgDB").put("sizeBytes",1024).put("modifiedMs",20)));
+            JSONObject cacheDiff=ReportDiff.compare(previousCache,currentCache);check(cacheDiff.getInt("count")==1,"opaque cache changes detected without decoding records");
+            check(cacheDiff.getJSONArray("changes").getJSONObject(0).getString("kind").equals("opaque-cache-metadata-changed"),"opaque change is not a decoded interaction");
+            JSONObject walPrevious=report("ok",1).put("opaqueCaches",new JSONArray().put(new JSONObject().put("path","databases/msgDB").put("sizeBytes",1024).put("modifiedMs",10).put("walSizeBytes",100)));
+            JSONObject walCurrent=report("ok",1).put("opaqueCaches",new JSONArray().put(new JSONObject().put("path","databases/msgDB").put("sizeBytes",1024).put("modifiedMs",10).put("walSizeBytes",200)));
+            check(ReportDiff.compare(walPrevious,walCurrent).getInt("count")==1,"encrypted WAL-only metadata changes detected");
             System.out.println("PASS "+checks+" root-data core checks");
         }finally{Files.walk(temp).sorted(java.util.Comparator.reverseOrder()).forEach(p->{try{Files.delete(p);}catch(Exception ignored){}});}
     }
