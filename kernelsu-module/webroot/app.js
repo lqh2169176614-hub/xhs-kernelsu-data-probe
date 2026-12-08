@@ -1,10 +1,11 @@
 import {exec} from './kernelsu.js';
-import {operationCommand,normalizeState,formatTime,changeNames} from './model.mjs';
+import {operationCommand,noteCommand,normalizeState,formatTime,changeNames} from './model.mjs';
 const byId=id=>document.getElementById(id);
 const bridge=typeof ksu!=='undefined'&&typeof ksu.exec==='function';
 let pending=false,report=null,lastReportStamp=0,refreshing=false;
 function node(tag,text,cls){const element=document.createElement(tag);if(text!==undefined)element.textContent=text;if(cls)element.className=cls;return element;}
-async function call(action){let timer;try{const response=await Promise.race([exec(operationCommand(action)),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('模块接口响应超时，请重新打开 WebUI')),10000))]);if(Number(response.errno)!==0)throw Error(response.stderr||response.stdout||'模块操作失败');return response.stdout.trim();}finally{clearTimeout(timer);}}
+async function runFixed(command){let timer;try{const response=await Promise.race([exec(command),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('模块接口响应超时，请重新打开 WebUI')),10000))]);if(Number(response.errno)!==0)throw Error(response.stderr||response.stdout||'模块操作失败');return response.stdout.trim();}finally{clearTimeout(timer);}}
+async function call(action){return runFixed(operationCommand(action));}
 function message(text){byId('message').textContent=text;}
 function renderReport(value){
   report=value;lastReportStamp=value.createdEpochMs||0;
@@ -42,3 +43,64 @@ byId('cancel').addEventListener('click',async()=>{try{message(await call('cancel
 byId('export').addEventListener('click',async()=>{try{message('报告已导出：'+await call('export'));}catch(error){message(error.message);}});
 if(!bridge){byId('state').textContent='需要在 KernelSU 中打开';byId('phase').textContent='当前是普通浏览器，未连接 Root 接口。';message('请在 KernelSU 模块页面点击本模块 WebUI。普通浏览器仅用于查看界面。');}
 else{await refresh();setInterval(refresh,2500);}
+
+let cachedNotes=[],noteBusy=false,noteRefreshBusy=false;
+function selectedNoteConfig(){
+  const selected=byId('note-select').value;if(selected==='')throw Error('请先选择一篇笔记');const note=cachedNotes[Number(selected)];if(!note)throw Error('所选笔记不存在');
+  return {ownerId:note.ownerId,noteId:note.noteId,pollSeconds:Number(byId('note-interval').value),likes:byId('note-likes').checked,favorites:byId('note-favorites').checked};
+}
+function noteMessage(text){byId('note-message').textContent=text;}
+async function noteCall(action,config){return runFixed(noteCommand(action,config));}
+async function loadNotes(){
+  const result=JSON.parse(await noteCall('catalog'));cachedNotes=result.notes||[];
+  const select=byId('note-select');const placeholder=node('option','选择笔记');placeholder.value='';select.replaceChildren(placeholder);
+  cachedNotes.forEach((note,index)=>{const option=node('option',note.title+' · '+note.ownerId.slice(-6));option.value=String(index);select.append(option);});
+  select.disabled=!cachedNotes.length;byId('note-start').disabled=!cachedNotes.length;
+  const config=result.config;if(config){const index=cachedNotes.findIndex(n=>n.noteId===config.noteId&&n.ownerId===config.ownerId);if(index>=0)select.value=String(index);byId('note-interval').value=config.pollSeconds;byId('note-likes').checked=config.likes;byId('note-favorites').checked=config.favorites;}
+  noteMessage(cachedNotes.length?'已读取作者缓存。当前只支持计数变化，不能确定互动用户或发送私信。':'没有找到可解析的作者笔记缓存；请先在小红书打开自己的笔记主页。');
+}
+async function refreshNote(){
+  if(!bridge||noteRefreshBusy||noteBusy)return;noteRefreshBusy=true;
+  try{const value=JSON.parse(await noteCall('report'));let active=value.status?.state==='watching';
+    if(active&&Date.now()-(value.status.updatedEpochMs||0)>65000){byId('note-watch-state').textContent='采样进程心跳过期';active=false;}
+    else byId('note-watch-state').textContent=active?'正在读取本地缓存':value.status?.state==='error'?'采样已停止：数据读取失败':'采样已停止';
+    byId('note-load').disabled=active;byId('note-start').disabled=active||!cachedNotes.length;byId('note-stop').disabled=!active;byId('note-select').disabled=active||!cachedNotes.length;
+    byId('note-interval').disabled=active;byId('note-likes').disabled=active;byId('note-favorites').disabled=active;
+    if(value.status?.error)noteMessage(value.status.error);
+    const snapshot=value.snapshot;if(snapshot){byId('note-summary').textContent=`${snapshot.title} · 点赞 ${snapshot.likes} · 收藏 ${snapshot.favorites}\n采样：${formatTime(snapshot.observedEpochMs)} · 缓存更新：${formatTime(snapshot.cacheModifiedMs)}\n互动用户身份缺失，私信发送不可用。`;const list=byId('note-history');list.replaceChildren();
+      const changes=(snapshot.changes||[]).slice(-20).reverse();for(const change of changes){const row=node('div',`${change.kind==='likes'?'点赞':'收藏'} ${change.before} → ${change.after}（${change.delta>0?'+':''}${change.delta}）`,'change');row.append(node('small',formatTime(change.observedEpochMs)+' · 未识别操作用户，不触发私信'));list.append(row);}
+      if(!changes.length)list.append(node('p','尚无计数变化；首次采样只建立基线。','help'));
+    }
+  }catch(error){noteMessage(error.message);}finally{noteRefreshBusy=false;}
+}
+byId('note-load').addEventListener('click',async()=>{try{await loadNotes();}catch(error){noteMessage(error.message);}});
+byId('note-start').addEventListener('click',async()=>{if(noteBusy)return;noteBusy=true;byId('note-start').disabled=true;try{
+  await noteCall('configure',selectedNoteConfig());
+  await noteCall('start');noteMessage('采样已请求启动，首次建立计数基线。不会发送私信。');
+}catch(error){noteMessage(error.message);}finally{noteBusy=false;await refreshNote();}});
+byId('note-stop').addEventListener('click',async()=>{try{await noteCall('stop');noteMessage('已请求停止采样。');}catch(error){noteMessage(error.message);}});
+if(bridge){byId('note-load').disabled=false;try{await loadNotes();}catch(error){noteMessage(error.message);}await refreshNote();setInterval(refreshNote,5000);}
+
+function renderIdentities(value){
+  const states={'not-scanned':'尚未查找',ok:'查找完成',partial:'查找范围不完整','cache-unavailable':'缓存不可读'};
+  byId('identity-state').textContent=states[value.status]||'状态未知';
+  byId('identity-export').disabled=!bridge||!value.createdEpochMs;
+  const list=byId('identity-list');list.replaceChildren();
+  if(!value.createdEpochMs)return;
+  const candidates=value.candidates||[];
+  byId('identity-summary').textContent=`笔记 ${value.noteId}\n检查 ${value.filesRead} 个文件 · JSON ${value.jsonFiles} 个 · 候选记录 ${candidates.length} 条\n查找时间：${formatTime(value.createdEpochMs)} · 已验证互动 0 条`;
+  byId('identity-message').textContent=(value.status==='partial'?'部分文件未能检查，不能据此判断互动是否存在。':'')+(candidates.length?'候选 ID 的字段结构符合条件，仍需核对真实来源与测试互动。私信发送不可用。':'未找到受支持的用户互动明细；计数、作者 ID 和评论者 ID 不能替代点赞者或收藏者 ID。');
+  for(const candidate of candidates){const row=node('div',`${candidate.kind==='like'?'点赞':'收藏'}候选用户：${candidate.actorId}`,'change');row.append(node('small','待核验 · '+candidate.sourcePath));row.append(node('small',candidate.jsonPath));list.append(row);}
+}
+byId('identity-scan').addEventListener('click',async()=>{
+  if(noteBusy)return;noteBusy=true;byId('identity-scan').disabled=true;
+  byId('identity-message').textContent='正在检查所选笔记的直接缓存，最多读取约 3 秒。';
+  try{
+    const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));
+    if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteCall('configure',config);
+    renderIdentities(JSON.parse(await noteCall('identities')));
+  }catch(error){byId('identity-message').textContent=error.message;}
+  finally{noteBusy=false;byId('identity-scan').disabled=false;await refreshNote();}
+});
+byId('identity-export').addEventListener('click',async()=>{try{byId('identity-message').textContent='报告已导出：'+await noteCall('identity-export');}catch(error){byId('identity-message').textContent=error.message;}});
+if(bridge){byId('identity-scan').disabled=false;try{renderIdentities(JSON.parse(await noteCall('identity-report')));}catch(error){byId('identity-message').textContent=error.message;}}

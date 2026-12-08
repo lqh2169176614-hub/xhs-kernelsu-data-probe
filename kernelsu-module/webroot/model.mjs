@@ -1,6 +1,13 @@
 export const moduleRoot='/data/adb/modules/xhs_local_data_probe';
 const allowed=new Set(['start','status','report','cancel','export']);
 export function operationCommand(action){if(!allowed.has(action))throw Error('Unsupported module operation');return `/system/bin/sh '${moduleRoot}/probe.sh' ${action}`;}
+export function noteCommand(action,config){
+  if(!['catalog','report','sample','start','stop','configure','identities','identity-report','identity-export'].includes(action))throw Error('Unsupported note operation');
+  const base=`/system/bin/sh '${moduleRoot}/notes.sh' ${action}`;
+  if(action!=='configure')return base;
+  if(!config||!['ownerId','noteId'].every(k=>/^[a-f0-9]{24}$/.test(config[k]))||!Number.isInteger(config.pollSeconds)||config.pollSeconds<10||config.pollSeconds>300||typeof config.likes!=='boolean'||typeof config.favorites!=='boolean'||(!config.likes&&!config.favorites))throw Error('请检查所选笔记和采样设置');
+  return `${base} ${config.ownerId} ${config.noteId} ${config.pollSeconds} ${config.likes} ${config.favorites}`;
+}
 export function normalizeState(value){
   const names={idle:'准备就绪',running:'正在扫描',ok:'扫描完成',partial:'扫描不完整',cancelled:'已取消',error:'扫描失败',interrupted:'上次进程已结束'};
   const phases={collect:'检查文件范围',snapshot:'创建私有快照',schema:'读取快照结构与汇总计数',starting:'启动诊断引擎',finished:'本次进程已结束',ready:'等待开始',stopped:'已停止'};

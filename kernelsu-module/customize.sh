@@ -15,6 +15,7 @@ fi
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/action.sh" 0 0 0755
 set_perm "$MODPATH/probe.sh" 0 0 0755
+set_perm "$MODPATH/notes.sh" 0 0 0755
 touch "$MODPATH/skip_mount"
 
 ui_print "本模块通过 KernelSU 授权执行本地只读诊断。"
