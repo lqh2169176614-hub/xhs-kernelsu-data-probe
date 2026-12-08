@@ -1,8 +1,18 @@
-# KernelSU 本地数据诊断 v0.5.0
+# KernelSU 本地数据诊断 v0.5.1
 
 此模块借助 KernelSU 的内核授权在手机上运行，通过私有数据库快照检查本地互动缓存。无需 ADB、电脑常驻或界面识别。它是 KernelSU 授权模块，数据库解析仍在用户态，尚不是新编写的 LKM 或自动私信成品。
 
 仓库需公开，才能让 KernelSU Manager 不登录 GitHub 直接读取更新清单和 ZIP。旧安装包若缺少 `updateJson`，需下载最新 Release 的模块 ZIP，从 KernelSU「从本地安装」覆盖一次并按提示重启；仅发布新版不能修改手机已经安装的旧包。
+
+## v0.5.1 WebUI 无响应修复
+
+打开模块时先注册所有按钮，不等待 Root 命令。首屏只读取小型状态文件与安装元数据，不再自动加载历史大报告、笔记目录、身份报告或启动联网查询。页面隐藏时暂停状态读取；模块导入统一使用 `.js`，避免部分 WebView 对 `.mjs` 的类型识别问题。若脚本未成功加载，会显示故障提示并提供最小「取消扫描」恢复操作，避免永久停在「正在连接」。
+
+点击「加载报告」后，独立后台进程准备显示分页。数据库每页 20 项、表每页 10 项，展开数据库才取表数据，换页会替换已显示节点。字段很长或很多时页面会注明是预览；这只限制单次显示量，扫描和「导出完整报告」保留原始全部数据，不重新引入扫描上限。
+
+读取笔记、保存配置、查找身份及云更新检查也改为后台任务，页面只读取短状态结果，其他按钮保持可用。云更新改为点击「检查云更新」触发；KernelSU 管理器原有检查不受影响。
+
+回归测试包含原生回调不返回、迟迟未完成的笔记/联网任务、10 万数据库显示摘要、超过 2 MB 完整报告分页、脚本加载失败恢复。上述测试运行在主机模拟的 WebView/桥与 Java 核心环境，本版尚未在用户手机验证。实际故障根因仍需设备验证，但已移除原来会使这些流程等待的代码路径。
 
 ## v0.5.0 扫描与更新修复
 
@@ -12,7 +22,7 @@
 
 构建器现在默认保留 `module.prop` 配置的 GitHub 更新仓库；只有明确传 `--no-update` 才生成无更新地址的 ZIP。WebUI 显示真实安装版本、更新地址和待重启版本；配置了云更新时，打开页面会自动检查版本，也可点击「检查云更新」重试。检查失败会显示网络/HTTP 错误，模块不会静默替换或安装自己。
 
-若仍停留旧版：下载最新 Release 的 `xhs-kernelsu-data-probe-v0.5.0.zip`，从 KernelSU 本地安装覆盖，重启后重新打开 WebUI 核对「已安装 v0.5.0」。不要下载 Source code ZIP。此前无更新地址的旧版无法依靠新功能自行升级。
+若仍停留旧版或 WebUI 无法使用：下载最新 Release 的 `xhs-kernelsu-data-probe-v0.5.1.zip`，直接从 KernelSU 管理器本地安装覆盖，按提示重启后重新打开 WebUI 核对「已安装 v0.5.1」。不需要进入卡住的旧版 WebUI 操作。不要下载 Source code ZIP。
 
 本版没有更改独立互动候选 JSON 查找的现有限制，也没有取得已经验证的互动用户身份或实现私信发送。无数量上限指数据库结构扫描，不能把结构扫描完成当作互动识别完成。新版扫描及云检查尚未在此手机执行。
 
@@ -79,7 +89,7 @@ WebUI 的「笔记数据采样」直接读取 `cache/profile/public_posts/<作�
 
 ## 安装使用
 
-1. 将 `dist/xhs-kernelsu-data-probe-v0.5.0.zip` 复制到手机或从 GitHub Release 下载，在 KernelSU → 模块 → 本地安装；带有更新地址的安装包也可在管理器检查云更新。
+1. 将 `dist/xhs-kernelsu-data-probe-v0.5.1.zip` 复制到手机或从 GitHub Release 下载，在 KernelSU → 模块 → 本地安装；带有更新地址的安装包也可在管理器检查云更新。
 2. 按管理器提示完成安装/重启，解锁手机后打开本模块 WebUI。
 3. 点击「开始扫描」。第一次完整扫描建立有效基线。
 4. 让测试笔记产生一条新的点赞或收藏，并由小红书同步到手机，然后再次扫描。
@@ -123,7 +133,7 @@ WebUI 的「笔记数据采样」直接读取 `cache/profile/public_posts/<作�
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
-node --test kernelsu-module/tests/model.test.mjs
+node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
 python kernelsu-module/build.py
 ```
@@ -131,12 +141,12 @@ python kernelsu-module/build.py
 生成包含 GitHub 云更新地址的 Release ZIP：
 
 ```powershell
-python kernelsu-module/build.py --version v0.5.0
+python kernelsu-module/build.py --version v0.5.1
 ```
 
 GitHub Actions 在推送 `vMAJOR.MINOR.PATCH` 标签时运行测试、构建 APK 与 ZIP，并发布 ZIP、`update.json` 和 SHA256。新版本先递增语义化版本，再对对应代码提交打标签并推送。
 
-已通过 40 项快照核心检查、20 项笔记计数检查、36 项身份候选与账号对应检查、21 项源文件清单与云端版本检查、5 项 WebUI 模型测试、10 项发布清单测试、APK 编译/签名校验及 ZIP 内容完整性检查。已有主账号缓存样本回放未找到候选用户 ID。快照引擎和笔记计数读取/采样停止此前已在 Android 16 真机执行；新增身份查找及账号对应核对尚未在真机执行。经过验证的互动用户识别和私信发送仍未实现，完整 WebUI/安装设备回归待验证。
+已通过 40 项快照核心检查、20 项笔记计数检查、36 项身份候选与账号对应检查、21 项源文件清单与云端版本检查、218 项大报告分页检查、14 项 WebUI 模型与交互回归测试、10 项发布清单测试、APK 编译/签名校验及 ZIP 内容完整性检查。已有主账号缓存样本回放未找到候选用户 ID。快照引擎和笔记计数读取/采样停止此前已在 Android 16 真机执行；新增身份查找及账号对应核对尚未在真机执行。经过验证的互动用户识别和私信发送仍未实现，完整 WebUI/安装设备回归待验证。
 
 主机测试使用 Maven Central 的 `org.json:json:20240303`，首次运行按固定 SHA256 下载，仅用于测试，不打进 APK。模块本地打包 KernelSU 官方 `kernelsu@3.3.0` WebUI 库及 Apache 2.0 许可副本，无 CDN。
 

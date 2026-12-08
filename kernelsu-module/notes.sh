@@ -19,7 +19,57 @@ alive() {
 }
 
 case "${1:-report}" in
-  catalog|report|identity-report)
+  job-start)
+    shift
+    case "${1:-}" in catalog|configure|identities) TASK=$1 ;; *) exit 2 ;; esac
+    shift
+    JOB_ID=${1:-}
+    case "$JOB_ID" in ''|*[!a-z0-9-]*) exit 2 ;; esac
+    [ "${#JOB_ID}" -le 40 ] || exit 2
+    shift
+    nohup /system/bin/sh "$MODDIR/notes.sh" job-run "$TASK" "$JOB_ID" "$@" </dev/null >"$STATE/note-job-$TASK-$JOB_ID.log" 2>&1 &
+    echo '{"requested":true}'
+    ;;
+  job-run)
+    shift
+    case "${1:-}" in catalog|configure|identities) TASK=$1 ;; *) exit 2 ;; esac
+    shift
+    JOB_ID=${1:-}
+    case "$JOB_ID" in ''|*[!a-z0-9-]*) exit 2 ;; esac
+    [ "${#JOB_ID}" -le 40 ] || exit 2
+    shift
+    JOB_FILE="$STATE/note-job-$TASK-$JOB_ID"
+    /system/bin/app_process /system/bin local.xhs.dataprobe.NoteMonitor --workdir "$STATE" "$TASK" "$@" >"$JOB_FILE-$$.data"
+    if [ "$?" = 0 ]; then
+      printf '{"state":"done","result":' >"$JOB_FILE-$$.tmp"
+      cat "$JOB_FILE-$$.data" >>"$JOB_FILE-$$.tmp"
+      printf '}\n' >>"$JOB_FILE-$$.tmp"
+    else
+      printf '{"state":"error","error":"笔记操作失败，请重试或检查模块任务日志"}\n' >"$JOB_FILE-$$.tmp"
+    fi
+    mv -f "$JOB_FILE-$$.tmp" "$JOB_FILE.json"
+    rm -f "$JOB_FILE-$$.data"
+    ;;
+  job-result)
+    case "${2:-}" in catalog|configure|identities) TASK=$2 ;; *) exit 2 ;; esac
+    JOB_ID=${3:-}
+    case "$JOB_ID" in ''|*[!a-z0-9-]*) exit 2 ;; esac
+    [ "${#JOB_ID}" -le 40 ] || exit 2
+    if [ -s "$STATE/note-job-$TASK-$JOB_ID.json" ]; then cat "$STATE/note-job-$TASK-$JOB_ID.json";else echo '{"state":"pending"}';fi
+    ;;
+  report)
+    printf '{"status":'
+    if [ -s "$STATE/watch-status.json" ]; then cat "$STATE/watch-status.json";else printf '{"state":"idle"}';fi
+    printf ',"config":'
+    if [ -s "$STATE/note-config.json" ]; then cat "$STATE/note-config.json";else printf 'null';fi
+    printf ',"snapshot":'
+    if [ -s "$STATE/note-counter-state.json" ]; then cat "$STATE/note-counter-state.json";else printf 'null';fi
+    printf ',"sendingReady":false}\n'
+    ;;
+  identity-report)
+    if [ -s "$STATE/identity-candidates.json" ]; then cat "$STATE/identity-candidates.json";else echo '{"status":"not-scanned"}';fi
+    ;;
+  catalog)
     /system/bin/app_process /system/bin local.xhs.dataprobe.NoteMonitor --workdir "$STATE" "$1"
     ;;
   identities)

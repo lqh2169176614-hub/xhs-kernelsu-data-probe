@@ -1,7 +1,7 @@
 id=xhs_local_data_probe
 name=小红书本地数据诊断
-version=v0.5.0
-versionCode=5000
+version=v0.5.1
+versionCode=5001
 author=Local Workspace
-description=数据库结构扫描取消文件/数据库数量及固定时限，支持中途取消；保留云更新地址并显示实际安装版本，新增云端检查。互动身份和私信仍未就绪。
+description=修复 WebUI 打开及选帖卡住：按钮先就绪、耗时操作后台执行、报告分页显示；结构扫描与完整导出不设数量上限。互动身份和私信仍未就绪。
 updateJson=https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest/download/update.json

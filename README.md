@@ -8,7 +8,9 @@
 
 发布的模块包包含 KernelSU Manager 的 `updateJson` 地址。Manager 从 GitHub Releases 检查版本、显示更新并由用户确认安装。后续维护只需推送一个 `vMAJOR.MINOR.PATCH` 标签，GitHub Actions 会运行检查、构建 ZIP 和更新清单，并创建 Release。
 
-v0.5.0 修复了默认打包时可能丢失 `updateJson` 的问题。旧包若没有更新地址或手机无法访问 GitHub，不会发现新版；请下载最新 Release 的模块 ZIP，在 KernelSU「从本地安装」覆盖，按提示重启。新版 WebUI 显示实际已安装版本、等待重启的版本与更新地址，并在打开时检查云端版本；管理器安装仍需用户操作。仓库必须公开。
+v0.5.0 修复了默认打包时可能丢失 `updateJson` 的问题。旧包若没有更新地址或手机无法访问 GitHub，不会发现新版；请下载最新 Release 的模块 ZIP，在 KernelSU「从本地安装」覆盖，按提示重启。新版 WebUI 显示实际已安装版本、等待重启的版本与更新地址。v0.5.1 将联网检查改为后台手动触发，避免启动时等待；管理器安装仍需用户操作。仓库必须公开。
+
+v0.5.1 修复 WebUI 打开及选帖时的等待路径：按钮先初始化，笔记与身份操作放到后台，报告点击后分页加载。结构扫描和完整导出仍不设数量上限。旧页面卡住时，直接在 KernelSU 管理器覆盖安装新版 ZIP，不必打开旧 WebUI。
 
 数据库结构扫描已取消 400 文件、24 数据库、目录条目、表/字段数、计数截断、累计快照量与固定时长停止条件；它会处理当前范围内所有可读源文件。支持手动取消；真实读取失败、磁盘不足、源文件持续变化仍会明确显示，不更新完整基线。独立的互动候选 JSON 查找仍保留其现有范围与限制，未在本版扩展。
 
@@ -18,10 +20,10 @@ v0.5.0 修复了默认打包时可能丢失 `updateJson` 的问题。旧包若�
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
-node --test kernelsu-module/tests/model.test.mjs
+node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kernelsu-module/tests/webui.test.mjs
 python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
-python kernelsu-module/build.py --version v0.5.0
+python kernelsu-module/build.py --version v0.5.1
 ```
 
 ZIP、SHA256、`update.json` 与 `changelog.md` 输出到 `kernelsu-module/dist/`。GitHub Actions 在推送版本标签时自动构建，先将资产上传到草稿 Release，再公开，避免更新清单提前指向未上传的 ZIP。已公开的版本不覆盖重发。

@@ -44,10 +44,45 @@ acquire_lock() {
 
 case "${1:-run}" in
   info)
-    /system/bin/app_process /system/bin local.xhs.dataprobe.ModuleInfo
+    printf '{"installedProp":"'
+    if [ -f "$MODDIR/module.prop" ]; then head -c 16384 "$MODDIR/module.prop" | base64 | tr -d '\n';fi
+    printf '","pendingProp":"'
+    if [ -f "/data/adb/modules_update/xhs_local_data_probe/module.prop" ]; then head -c 16384 /data/adb/modules_update/xhs_local_data_probe/module.prop | base64 | tr -d '\n';fi
+    printf '"}\n'
     ;;
   update-check)
-    /system/bin/app_process /system/bin local.xhs.dataprobe.CloudUpdate
+    rm -f "$STATE/cloud-update.json"
+    nohup /system/bin/sh "$MODDIR/probe.sh" update-run </dev/null >"$STATE/update-check.log" 2>&1 &
+    echo '{"requested":true}'
+    ;;
+  update-run)
+    /system/bin/app_process /system/bin local.xhs.dataprobe.CloudUpdate >"$STATE/cloud-update-$$.tmp"
+    mv -f "$STATE/cloud-update-$$.tmp" "$STATE/cloud-update.json"
+    ;;
+  update-result)
+    if [ -s "$STATE/cloud-update.json" ]; then cat "$STATE/cloud-update.json";else echo '{"status":"pending"}';fi
+    ;;
+  view-prepare)
+    printf '{"state":"preparing"}\n' >"$STATE/view-status.json.tmp"
+    mv -f "$STATE/view-status.json.tmp" "$STATE/view-status.json"
+    nohup /system/bin/app_process /system/bin local.xhs.dataprobe.ReportView --workdir "$STATE" </dev/null >"$STATE/report-view.log" 2>&1 &
+    echo '{"requested":true}'
+    ;;
+  view-status)
+    printf '{"status":'
+    if [ -s "$STATE/view-status.json" ]; then cat "$STATE/view-status.json";else printf '{"state":"idle"}';fi
+    printf ',"summary":'
+    if [ -s "$STATE/view-summary.json" ]; then cat "$STATE/view-summary.json";else printf 'null';fi
+    printf '}\n'
+    ;;
+  view-page)
+    [ "$#" = 4 ] || exit 2
+    case "$2" in ''|*[!a-f0-9]*) exit 2 ;; esac
+    [ "${#2}" = 32 ] || exit 2
+    case "$3" in databases|opaque|changes) ;; tables-*) TABLE_INDEX=${3#tables-};case "$TABLE_INDEX" in ''|*[!0-9]*) exit 2 ;; esac ;; *) exit 2 ;; esac
+    case "$4" in ''|*[!0-9]*) exit 2 ;; esac
+    PAGE="$STATE/report-views/$2/$3-$4.json"
+    if [ -s "$PAGE" ]; then cat "$PAGE";else echo '{"items":[],"hasMore":false,"missing":true}';fi
     ;;
   start)
     if lock_alive; then echo 'A scan is already running.';exit 0;fi

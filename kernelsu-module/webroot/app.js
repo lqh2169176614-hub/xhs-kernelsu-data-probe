@@ -1,141 +1,174 @@
 import {exec} from './kernelsu.js';
-import {operationCommand,noteCommand,normalizeState,formatTime,changeNames} from './model.mjs';
+import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,reportPageCommand,installedInfo,normalizeState,formatTime,changeNames} from './model.js';
 const byId=id=>document.getElementById(id);
 const bridge=typeof ksu!=='undefined'&&typeof ksu.exec==='function';
-let pending=false,report=null,lastReportStamp=0,refreshing=false;
-function node(tag,text,cls){const element=document.createElement(tag);if(text!==undefined)element.textContent=text;if(cls)element.className=cls;return element;}
-async function runFixed(command,timeoutMs=10000){let timer;try{const response=await Promise.race([exec(command),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('模块接口响应超时，请重新打开 WebUI')),timeoutMs))]);if(Number(response.errno)!==0)throw Error(response.stderr||response.stdout||'模块操作失败');return response.stdout.trim();}finally{clearTimeout(timer);}}
-async function call(action){return runFixed(operationCommand(action),action==='update-check'?30000:10000);}
+let pending=false,refreshing=false,reportBusy=false,noteBusy=false,noteWatching=false,checkingCloudUpdate=false;
+let cachedNotes=[],noteJobSequence=0;
+function node(tag,text,cls){const result=document.createElement(tag);if(text!==undefined)result.textContent=text;if(cls)result.className=cls;return result;}
 function message(text){byId('message').textContent=text;}
-function renderReport(value){
-  report=value;lastReportStamp=value.createdEpochMs||0;
-  byId('files').textContent=value.filesExamined??'—';byId('tables').textContent=value.candidateTables??'—';
-  byId('changes').textContent=value.difference?.available?value.difference.count:'—';
-  byId('time').textContent=value.createdEpochMs?formatTime(value.createdEpochMs):'尚未扫描';
-  byId('conclusion').textContent=value.conclusion||'还没有报告。先开始一次扫描。';
-  byId('coverage').textContent=value.status==='ok'?'本次扫描在配置范围内完成；缓存变化不代表已识别具体互动。':'本次结果不完整或未完成，不更新有效基线，请查看状态与错误信息。';
-  if(value.inventory){const inventory=value.inventory;byId('coverage').textContent+=` 候选源文件 ${inventory.selectedSourceFiles} 个，排队 ${inventory.queuedSourceFiles} 个，忽略资源/附属文件 ${inventory.ignoredFiles} 个。`;}
-  byId('error').hidden=!value.error&&!value.persistenceError;
-  byId('error').textContent=[value.error,value.persistenceError,...(value.notes||[])].filter(Boolean).join('\n');
-  if(value.notes?.length){byId('error').hidden=false;}
-  const k=value.kernelEnvironment||{};
-  byId('kernel').textContent=[k.release||'尚未读取',...Object.entries(k.config||{}).map(([a,b])=>`${a}=${b}`),k.configNote||''].filter(Boolean).join('\n');
-  const diff=value.difference||{};byId('baseline').textContent=diff.baselineEpochMs?formatTime(diff.baselineEpochMs):'首次有效扫描后建立';
-  const changes=byId('difference');changes.replaceChildren();
-  if(!diff.available)changes.append(node('div',diff.reason||'等待有效报告','empty'));
-  else if(!diff.changes?.length)changes.append(node('div','本次未发现可报告的缓存变化。','empty'));
-  else for(const item of diff.changes){const row=node('div',changeNames[item.kind]||item.kind,'change');row.append(node('small',[item.path,item.table].filter(Boolean).join(' · ')));if(item.detail)row.append(node('small',`${item.detail.before}${item.detail.beforeCapped?'+':''} → ${item.detail.after}${item.detail.afterCapped?'+':''}`));changes.append(row);}
-  const list=byId('databases');list.replaceChildren();
-  if(!value.databases?.length)list.append(node('div','本次未得到可解析的 SQLite 数据库结构。','empty'));
-  else for(const db of value.databases){const block=node('details',undefined,'db');block.append(node('summary',db.path));
-    if(db.error)block.append(node('p',db.error,'error'));
-    for(const table of db.tables||[]){const row=node('div',undefined,'table');row.append(node('strong',table.name));if(table.candidate)row.append(node('span','候选','candidate'));row.append(node('div',(table.columns||[]).join(', '),'columns'));if(table.rowCount!==undefined)row.append(node('p',`汇总计数 ${table.rowCount}${table.rowCountCapped?'+':''} · 未提取记录字段值`));if(table.rowCheckError)row.append(node('p',`计数失败：${table.rowCheckError}`));block.append(row);}list.append(block);}
-  for(const cache of value.opaqueCaches||[]){const block=node('details',undefined,'db');block.append(node('summary',cache.path+' · 尚未解码'));block.append(node('p',`${cache.format} · ${cache.sizeBytes} 字节`));block.append(node('p','仅记录文件元数据，尚不能读取互动用户或触发私信。'));list.append(block);}
-  byId('export').disabled=!bridge||!value.createdEpochMs;
+function noteMessage(text){byId('note-message').textContent=text;}
+function pause(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
+async function runFixed(command){
+  let timer;
+  try{
+    const response=await Promise.race([exec(command),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('模块接口未响应，可退出 WebUI 后重试')),8000))]);
+    if(Number(response.errno)!==0)throw Error(response.stderr||response.stdout||'模块操作失败');
+    return response.stdout.trim();
+  }finally{clearTimeout(timer);}
+}
+const call=action=>runFixed(operationCommand(action));
+const noteCall=(action,config)=>runFixed(noteCommand(action,config));
+async function noteJob(action,config){
+  const jobId=Date.now().toString(36)+'-'+(++noteJobSequence);
+  await runFixed(noteJobStartCommand(action,config,jobId));
+  for(let attempt=0;attempt<40;attempt++){
+    await pause(500);const result=JSON.parse(await runFixed(noteJobResultCommand(action,jobId)));
+    if(result.state==='error')throw Error(result.error||'笔记操作失败');
+    if(result.state==='done')return result.result;
+  }
+  throw Error('笔记操作仍在后台，界面可继续使用，稍后再试');
+}
+function mountPages(container,revision,kind,total,render,database){
+  container.replaceChildren();if(!total){container.append(node('p','暂无记录','empty'));return;}
+  const rows=node('div'),controls=node('div',undefined,'actions'),previous=node('button','上一页'),next=node('button','下一页'),label=node('span','加载中…','help');
+  controls.append(previous,label,next);container.append(rows,controls);let current=0,busy=false;
+  async function load(page){
+    if(busy)return;busy=true;previous.disabled=true;next.disabled=true;
+    try{
+      const data=JSON.parse(await runFixed(reportPageCommand(revision,kind,page,database)));
+      if(data.missing)throw Error('该报告分页已过期，请点击「加载报告」重新准备');
+      rows.replaceChildren();for(const item of data.items||[])rows.append(render(item));
+      current=page;label.textContent=`第 ${page+1} 页 · 共 ${data.total} 条`;previous.disabled=page===0;next.disabled=!data.hasMore;
+    }catch(error){rows.replaceChildren(node('p',error.message,'error'));label.textContent='加载失败';previous.disabled=current===0;next.disabled=false;}
+    finally{busy=false;}
+  }
+  previous.addEventListener('click',()=>load(Math.max(0,current-1)));next.addEventListener('click',()=>load(current+1));load(0);
+}
+function renderTable(table){
+  const row=node('div',undefined,'table');row.append(node('strong',table.name));if(table.candidate)row.append(node('span','候选','candidate'));
+  row.append(node('div',(table.columns||[]).join(', '),'columns'));
+  if(table.columnsPreviewOnly)row.append(node('p',`共 ${table.columnCount} 个字段，页面预览前 20 个；完整内容见导出报告。`,'help'));
+  if(table.rowCount!==undefined)row.append(node('p',`汇总计数 ${table.rowCount}`));if(table.rowCheckError)row.append(node('p',table.rowCheckError,'error'));return row;
+}
+function renderSummary(value){
+  byId('files').textContent=value.filesExamined??'—';byId('tables').textContent=value.candidateTables??'—';byId('changes').textContent=value.changeCount??0;
+  byId('time').textContent=formatTime(value.createdEpochMs);byId('conclusion').textContent=value.conclusion||'报告已准备。';
+  byId('coverage').textContent=(value.status==='ok'?'本次扫描在配置范围内完成。':'本次报告不完整，请查看具体错误。')+' 页面分页显示，导出的原始报告保留完整数据。';
+  byId('error').textContent=[value.error,value.persistenceError,...(value.notes||[])].filter(Boolean).join('\n');byId('error').hidden=!byId('error').textContent;
+  const kernel=value.kernelEnvironment||{};byId('kernel').textContent=[kernel.release,kernel.configNote].filter(Boolean).join('\n');
+  const diff=value.difference||{};byId('baseline').textContent=diff.baselineEpochMs?formatTime(diff.baselineEpochMs):'尚未建立';
+  if(!diff.available)byId('difference').replaceChildren(node('p',diff.reason||'暂无对比基线','help'));
+  else mountPages(byId('difference'),value.viewRevision,'changes',value.changeCount,item=>{
+    const row=node('div',changeNames[item.kind]||item.kind,'change');row.append(node('small',[item.path,item.table].filter(Boolean).join(' · ')));
+    if(item.detail)row.append(node('small',`${item.detail.before} → ${item.detail.after}`));return row;
+  });
+  mountPages(byId('databases'),value.viewRevision,'databases',value.databaseCount,db=>{
+    const block=node('details',undefined,'db'),body=node('div');block.append(node('summary',`${db.path} · ${db.tableCount} 张表`));if(db.error)block.append(node('p',db.error,'error'));block.append(body);
+    let loaded=false;block.addEventListener('toggle',()=>{if(block.open&&!loaded){loaded=true;mountPages(body,value.viewRevision,'tables',db.tableCount,renderTable,db.index);}});return block;
+  });
+  mountPages(byId('opaque-caches'),value.viewRevision,'opaque',value.opaqueCount,item=>{
+    const block=node('details',undefined,'db');block.append(node('summary',item.path+' · 尚未解码'));block.append(node('p',`${item.format} · ${item.sizeBytes} 字节`));return block;
+  });
+  byId('export').disabled=!bridge;
 }
 async function refresh(){
   if(!bridge||refreshing)return;refreshing=true;
-  try{const raw=JSON.parse(await call('status'));const state=normalizeState(raw);byId('state').textContent=state.name;byId('phase').textContent=state.phase+(raw.filesExamined!==undefined?` · ${raw.filesExamined} 个文件`:'');byId('scan').disabled=pending||state.running;byId('cancel').disabled=!state.running;if(state.error)message(state.error);
-    if(!state.running){const next=JSON.parse(await call('report'));if(next.createdEpochMs&&next.createdEpochMs!==lastReportStamp)renderReport(next);}
-  }catch(error){message(error.message);byId('state').textContent='模块连接失败';byId('scan').disabled=false;byId('cancel').disabled=true;}finally{refreshing=false;}
+  try{
+    const raw=JSON.parse(await call('status')),state=normalizeState(raw);
+    byId('state').textContent=state.name;byId('phase').textContent=state.phase+(raw.filesExamined!==undefined?` · ${raw.filesExamined} 个文件`:'');
+    byId('scan').disabled=pending||state.running;if(raw.filesExamined!==undefined&&state.running)byId('files').textContent=raw.filesExamined;
+    if(state.error)message(state.error);
+  }catch(error){byId('state').textContent='模块连接未完成';message(error.message);byId('scan').disabled=pending;}
+  finally{refreshing=false;}
 }
-byId('scan').addEventListener('click',async()=>{if(pending)return;pending=true;byId('scan').disabled=true;message('已请求扫描，完成后自动显示结果。');try{await call('start');}catch(error){message(error.message);}finally{pending=false;await refresh();}});
-byId('cancel').addEventListener('click',async()=>{try{message(await call('cancel'));}catch(error){message(error.message);}});
-byId('export').addEventListener('click',async()=>{try{message('报告已导出：'+await call('export'));}catch(error){message(error.message);}});
-if(!bridge){byId('state').textContent='需要在 KernelSU 中打开';byId('phase').textContent='当前是普通浏览器，未连接 Root 接口。';message('请在 KernelSU 模块页面点击本模块 WebUI。普通浏览器仅用于查看界面。');}
-else{await refresh();setInterval(refresh,2500);}
-
-let moduleUpdateConfigured=false;
+async function loadReport(){
+  if(reportBusy)return;reportBusy=true;byId('report-load').disabled=true;message('报告正在后台准备，其他按钮仍可操作。');
+  try{
+    await call('view-prepare');
+    for(let attempt=0;attempt<30;attempt++){
+      await pause(800);const result=JSON.parse(await call('view-status'));
+      if(result.status?.state==='error')throw Error(result.status.error||'报告准备失败');
+      if(result.status?.state==='ready'&&result.summary){renderSummary(result.summary);message('报告已分页加载。');return;}
+    }
+    message('报告仍在后台准备，可继续操作，稍后再点「加载报告」。');
+  }catch(error){message(error.message);}
+  finally{reportBusy=false;byId('report-load').disabled=false;}
+}
 async function refreshModuleInfo(){
   try{
-    const info=JSON.parse(await call('info'));
-    moduleUpdateConfigured=info.updateConfigured===true;
+    const raw=JSON.parse(await call('info')),info=installedInfo(atob(raw.installedProp||''),atob(raw.pendingProp||''));
     byId('module-version').textContent=info.status==='ok'?`已安装 ${info.installedVersion}`:'安装版本不可读';
-    byId('update-status').textContent=(info.rebootRequired?`待生效版本 ${info.pendingVersion}，请按管理器提示重启。 `:'')+(info.updateConfigured?'已配置管理器云更新地址；联网检查由 KernelSU 管理器执行。':'安装包未配置云更新地址，需要从下方下载新版 ZIP 覆盖安装。');
+    byId('update-status').textContent=(info.rebootRequired?`待生效 ${info.pendingVersion}，请按管理器提示重启。 `:'')+(info.updateConfigured?'已配置云更新，可点击检查。':'未配置云更新地址，请从下载页覆盖安装新版。');
     byId('update-endpoint').textContent=info.updateJson||'未配置更新地址';
-  }catch(error){byId('module-version').textContent='安装版本读取失败';byId('update-status').textContent=error.message;}
+  }catch(error){byId('module-version').textContent='版本读取失败';byId('update-status').textContent=error.message;}
 }
-if(bridge)await refreshModuleInfo();
-byId('update-check').disabled=!bridge;
-let checkingCloudUpdate=false;
 async function checkCloudUpdate(){
-  if(checkingCloudUpdate)return;checkingCloudUpdate=true;
-  byId('update-check').disabled=true;byId('update-status').textContent='正在从 GitHub 检查最新版本…';
+  if(checkingCloudUpdate)return;checkingCloudUpdate=true;byId('update-check').disabled=true;byId('update-status').textContent='正在后台检查云端版本，其他功能可继续操作…';
   try{
-    const result=JSON.parse(await call('update-check'));
-    if(result.status==='error')throw Error(result.error||'无法读取云端版本');
-    byId('update-status').textContent=result.status==='update-available'?`云端 ${result.version}，本机 ${result.installedVersion}。请在 KernelSU 管理器更新，或下载模块 ZIP 后从本地安装。`:`本机版本不低于云端 ${result.version}。`;
-    if(result.rebootRequired)byId('update-status').textContent+=` 待生效 ${result.pendingVersion}，请按管理器提示重启。`;
-  }catch(error){byId('update-status').textContent='云更新检查失败：'+error.message+'。可打开下方下载页获取模块 ZIP。';}
+    await call('update-check');
+    for(let attempt=0;attempt<30;attempt++){
+      await pause(800);const result=JSON.parse(await call('update-result'));if(result.status==='pending')continue;
+      if(result.status==='error')throw Error(result.error||'云端版本读取失败');
+      byId('update-status').textContent=result.status==='update-available'?`云端 ${result.version}，本机 ${result.installedVersion}。请在 KernelSU 更新或下载 ZIP 本地安装。`:`本机版本不低于云端 ${result.version}。`;
+      if(result.rebootRequired)byId('update-status').textContent+=` 待生效 ${result.pendingVersion}，请重启。`;return;
+    }
+    throw Error('云更新检查仍在后台，可稍后重试');
+  }catch(error){byId('update-status').textContent='云更新检查未完成：'+error.message;}
   finally{checkingCloudUpdate=false;byId('update-check').disabled=false;}
 }
-byId('update-check').addEventListener('click',checkCloudUpdate);
-
-let cachedNotes=[],noteBusy=false,noteRefreshBusy=false;
 function selectedNoteConfig(){
-  const selected=byId('note-select').value;if(selected==='')throw Error('请先选择一篇笔记');const note=cachedNotes[Number(selected)];if(!note)throw Error('所选笔记不存在');
+  const selected=byId('note-select').value,note=selected===''?null:cachedNotes[Number(selected)];if(!note)throw Error('请先读取并选择一篇笔记');
   return {ownerId:note.ownerId,noteId:note.noteId,pollSeconds:Number(byId('note-interval').value),likes:byId('note-likes').checked,favorites:byId('note-favorites').checked};
 }
-function noteMessage(text){byId('note-message').textContent=text;}
-async function noteCall(action,config){return runFixed(noteCommand(action,config));}
 async function loadNotes(){
-  const result=JSON.parse(await noteCall('catalog'));cachedNotes=result.notes||[];
-  const select=byId('note-select');const placeholder=node('option','选择笔记');placeholder.value='';select.replaceChildren(placeholder);
-  cachedNotes.forEach((note,index)=>{const option=node('option',note.title+' · '+note.ownerId.slice(-6));option.value=String(index);select.append(option);});
-  select.disabled=!cachedNotes.length;byId('note-start').disabled=!cachedNotes.length;
-  const config=result.config;if(config){const index=cachedNotes.findIndex(n=>n.noteId===config.noteId&&n.ownerId===config.ownerId);if(index>=0)select.value=String(index);byId('note-interval').value=config.pollSeconds;byId('note-likes').checked=config.likes;byId('note-favorites').checked=config.favorites;}
-  noteMessage(cachedNotes.length?'已读取作者缓存。当前只支持计数变化，不能确定互动用户或发送私信。':'没有找到可解析的作者笔记缓存；请先在小红书打开自己的笔记主页。');
+  if(noteBusy)return;noteBusy=true;byId('note-load').disabled=true;
+  try{
+    const result=await noteJob('catalog');cachedNotes=result.notes||[];
+    const select=byId('note-select'),placeholder=node('option','选择笔记');placeholder.value='';select.replaceChildren(placeholder);
+    cachedNotes.forEach((note,index)=>{const option=node('option',note.title+' · '+note.ownerId.slice(-6));option.value=String(index);select.append(option);});
+    const config=result.config;if(config){const index=cachedNotes.findIndex(n=>n.ownerId===config.ownerId&&n.noteId===config.noteId);if(index>=0)select.value=String(index);byId('note-interval').value=config.pollSeconds;byId('note-likes').checked=config.likes;byId('note-favorites').checked=config.favorites;}
+    noteMessage(cachedNotes.length?'笔记已读取，当前仅支持计数采样。':'未找到可解析的作者笔记缓存。');
+  }catch(error){noteMessage(error.message);}
+  finally{noteBusy=false;await refreshNote();}
 }
 async function refreshNote(){
-  if(!bridge||noteRefreshBusy||noteBusy)return;noteRefreshBusy=true;
-  try{const value=JSON.parse(await noteCall('report'));let active=value.status?.state==='watching';
-    if(active&&Date.now()-(value.status.updatedEpochMs||0)>65000){byId('note-watch-state').textContent='采样进程心跳过期';active=false;}
-    else byId('note-watch-state').textContent=active?'正在读取本地缓存':value.status?.state==='error'?'采样已停止：数据读取失败':'采样已停止';
-    byId('note-load').disabled=active;byId('note-start').disabled=active||!cachedNotes.length;byId('note-stop').disabled=!active;byId('note-select').disabled=active||!cachedNotes.length;
-    byId('note-interval').disabled=active;byId('note-likes').disabled=active;byId('note-favorites').disabled=active;
-    if(value.status?.error)noteMessage(value.status.error);
-    const snapshot=value.snapshot;if(snapshot){byId('note-summary').textContent=`${snapshot.title} · 点赞 ${snapshot.likes} · 收藏 ${snapshot.favorites}\n采样：${formatTime(snapshot.observedEpochMs)} · 缓存更新：${formatTime(snapshot.cacheModifiedMs)}\n互动用户身份缺失，私信发送不可用。`;const list=byId('note-history');list.replaceChildren();
-      const changes=(snapshot.changes||[]).slice(-20).reverse();for(const change of changes){const row=node('div',`${change.kind==='likes'?'点赞':'收藏'} ${change.before} → ${change.after}（${change.delta>0?'+':''}${change.delta}）`,'change');row.append(node('small',formatTime(change.observedEpochMs)+' · 未识别操作用户，不触发私信'));list.append(row);}
-      if(!changes.length)list.append(node('p','尚无计数变化；首次采样只建立基线。','help'));
-    }
-  }catch(error){noteMessage(error.message);}finally{noteRefreshBusy=false;}
-}
-byId('note-load').addEventListener('click',async()=>{try{await loadNotes();}catch(error){noteMessage(error.message);}});
-byId('note-start').addEventListener('click',async()=>{if(noteBusy)return;noteBusy=true;byId('note-start').disabled=true;try{
-  await noteCall('configure',selectedNoteConfig());
-  await noteCall('start');noteMessage('采样已请求启动，首次建立计数基线。不会发送私信。');
-}catch(error){noteMessage(error.message);}finally{noteBusy=false;await refreshNote();}});
-byId('note-stop').addEventListener('click',async()=>{try{await noteCall('stop');noteMessage('已请求停止采样。');}catch(error){noteMessage(error.message);}});
-if(bridge){byId('note-load').disabled=false;try{await loadNotes();}catch(error){noteMessage(error.message);}await refreshNote();setInterval(refreshNote,5000);}
-
-function renderIdentities(value){
-  const states={'not-scanned':'尚未查找',ok:'查找完成',partial:'查找范围不完整','cache-unavailable':'缓存不可读'};
-  byId('identity-state').textContent=states[value.status]||'状态未知';
-  byId('identity-export').disabled=!bridge||!value.createdEpochMs;
-  const list=byId('identity-list');list.replaceChildren();
-  if(!value.createdEpochMs)return;
-  const candidates=value.candidates||[];
-  byId('identity-summary').textContent=`笔记 ${value.noteId}\n检查 ${value.filesRead} 个文件 · JSON ${value.jsonFiles} 个 · 候选记录 ${candidates.length} 条\n查找时间：${formatTime(value.createdEpochMs)} · 已验证互动 0 条`;
-  byId('identity-message').textContent=(value.status==='partial'?'部分文件未能检查，不能据此判断互动是否存在。':'')+(candidates.length?'候选 ID 的字段结构符合条件，仍需核对真实来源与测试互动。私信发送不可用。':'未找到受支持的用户互动明细；计数、作者 ID 和评论者 ID 不能替代点赞者或收藏者 ID。');
-  for(const candidate of candidates){const row=node('div',`${candidate.kind==='like'?'点赞':'收藏'}候选用户：${candidate.actorId}`,'change');row.append(node('small','待核验 · '+candidate.sourcePath));row.append(node('small',candidate.jsonPath));list.append(row);}
-  const account=value.knownAccount;
-  if(account?.requestedRedId){
-    const statuses={'not-found':'缓存里未找到该小红书号','red-id-without-supported-internal-id':'找到小红书号，尚无受支持的内部 ID','mapping-candidate':'找到账号对应的内部 ID 候选','conflicting-mappings':'缓存中的账号对应关系有冲突'};
-    list.append(node('p',`${account.requestedRedId}：${statuses[account.lookupStatus]||'待核对'}`,'help'));
-    for(const mapping of account.mappings||[]){const row=node('div',`账号内部 ID 候选：${mapping.internalUserId}`,'change');row.append(node('small',`${mapping.sourcePath} · ${mapping.jsonPath}`));list.append(row);}
-    list.append(node('p',`关联到 ${account.matchedInteractionCandidateCount||0} 条互动候选。找到账号只能确认缓存中的对应关系，实际点赞或收藏仍待验证。`,'help'));
-  }
-}
-byId('identity-scan').addEventListener('click',async()=>{
-  if(noteBusy)return;noteBusy=true;byId('identity-scan').disabled=true;
-  byId('identity-message').textContent='正在检查所选笔记的直接缓存，最多读取约 3 秒。';
+  if(!bridge||noteBusy)return;
   try{
-    const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));
-    if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteCall('configure',config);
-    renderIdentities(JSON.parse(await noteCall('identities',{publicId:byId('identity-known-id').value.trim()})));
-  }catch(error){byId('identity-message').textContent=error.message;}
-  finally{noteBusy=false;byId('identity-scan').disabled=false;await refreshNote();}
-});
+    const value=JSON.parse(await noteCall('report'));noteWatching=value.status?.state==='watching'&&Date.now()-(value.status.updatedEpochMs||0)<65000;
+    byId('note-watch-state').textContent=noteWatching?'正在采样':'采样已停止';byId('note-load').disabled=noteWatching;
+    byId('note-start').disabled=noteWatching||!cachedNotes.length;byId('note-select').disabled=noteWatching||!cachedNotes.length;
+    for(const id of ['note-interval','note-likes','note-favorites'])byId(id).disabled=noteWatching;
+    const snapshot=value.snapshot;if(snapshot){byId('note-summary').textContent=`${snapshot.title} · 点赞 ${snapshot.likes} · 收藏 ${snapshot.favorites}\n${formatTime(snapshot.observedEpochMs)} · 尚未识别操作用户`;
+      byId('note-history').replaceChildren();for(const item of (snapshot.changes||[]).slice(-20).reverse())byId('note-history').append(node('p',`${item.kind==='likes'?'点赞':'收藏'} ${item.before} → ${item.after}`,'help'));
+    }
+    if(value.status?.error)noteMessage(value.status.error);
+  }catch(error){noteMessage(error.message);byId('note-load').disabled=false;}
+}
+function renderIdentities(value){
+  byId('identity-state').textContent=value.status==='ok'?'查找完成':value.status==='partial'?'查找不完整':'暂无结果';
+  byId('identity-export').disabled=!bridge||!value.createdEpochMs;const list=byId('identity-list');list.replaceChildren();
+  if(!value.createdEpochMs)return;
+  const candidates=value.candidates||[];byId('identity-summary').textContent=`笔记 ${value.noteId}\n文件 ${value.filesRead} · 候选 ${candidates.length} · 已验证互动 0`;
+  byId('identity-message').textContent='候选结构仍需核对实际来源，尚不具备自动私信能力。';
+  for(const item of candidates){const row=node('div',`${item.kind==='like'?'点赞':'收藏'}候选：${item.actorId}`,'change');row.append(node('small',`${item.sourcePath} · ${item.jsonPath}`));list.append(row);}
+  const account=value.knownAccount;if(account?.requestedRedId){list.append(node('p',`${account.requestedRedId} · ${account.lookupStatus}`,'help'));for(const mapping of account.mappings||[])list.append(node('p',`账号内部 ID 候选：${mapping.internalUserId}`,'help'));list.append(node('p',`关联互动候选 ${account.matchedInteractionCandidateCount||0} 条，尚未验证。`,'help'));}
+}
+// Register every action before invoking the native bridge or reading saved data.
+byId('scan').addEventListener('click',async()=>{if(pending)return;pending=true;byId('scan').disabled=true;try{await call('start');message('扫描已在后台启动，完成后点击「加载报告」。');}catch(error){message(error.message);}finally{pending=false;refresh();}});
+byId('cancel').addEventListener('click',async()=>{try{message(await call('cancel'));refresh();}catch(error){message(error.message);}});
+byId('export').addEventListener('click',async()=>{try{message('完整报告已导出：'+await call('export'));}catch(error){message(error.message);}});
+byId('report-load').addEventListener('click',loadReport);byId('update-check').addEventListener('click',checkCloudUpdate);
+byId('note-load').addEventListener('click',loadNotes);
+byId('note-start').addEventListener('click',async()=>{if(noteBusy)return;noteBusy=true;byId('note-start').disabled=true;try{await noteJob('configure',selectedNoteConfig());await noteCall('start');noteMessage('已请求启动采样。');}catch(error){noteMessage(error.message);}finally{noteBusy=false;refreshNote();}});
+byId('note-stop').addEventListener('click',async()=>{try{await noteCall('stop');noteMessage('已请求停止采样。');refreshNote();}catch(error){noteMessage(error.message);}});
+byId('identity-scan').addEventListener('click',async()=>{if(noteBusy)return;noteBusy=true;byId('identity-scan').disabled=true;try{const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteJob('configure',config);renderIdentities(await noteJob('identities',{publicId:byId('identity-known-id').value.trim()}));}catch(error){byId('identity-message').textContent=error.message;}finally{noteBusy=false;byId('identity-scan').disabled=false;refreshNote();}});
 byId('identity-export').addEventListener('click',async()=>{try{byId('identity-message').textContent='报告已导出：'+await noteCall('identity-export');}catch(error){byId('identity-message').textContent=error.message;}});
-if(bridge){byId('identity-scan').disabled=false;try{renderIdentities(JSON.parse(await noteCall('identity-report')));}catch(error){byId('identity-message').textContent=error.message;}}
-if(bridge&&moduleUpdateConfigured)checkCloudUpdate();
+for(const id of ['scan','cancel','export','report-load','note-load','note-stop','identity-scan','update-check'])byId(id).disabled=!bridge;
+window.xhsWebUiReady=true;
+if(!bridge){byId('state').textContent='需要在 KernelSU 中打开';byId('phase').textContent='当前页面未连接模块接口。';}
+else{
+  byId('state').textContent='模块界面已就绪';byId('phase').textContent='可开始扫描、取消后台任务或加载报告。';
+  setTimeout(()=>{refresh();refreshModuleInfo();},100);
+  async function poll(){try{if(document.visibilityState!=='hidden'){await refresh();if(noteWatching)await refreshNote();}}finally{setTimeout(poll,5000);}}
+  setTimeout(poll,5000);
+}

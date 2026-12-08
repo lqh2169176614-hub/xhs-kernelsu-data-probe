@@ -1,6 +1,27 @@
 export const moduleRoot='/data/adb/modules/xhs_local_data_probe';
-const allowed=new Set(['start','status','report','cancel','export','info','update-check']);
+const allowed=new Set(['start','status','report','cancel','export','info','update-check','update-result','view-prepare','view-status']);
 export function operationCommand(action){if(!allowed.has(action))throw Error('Unsupported module operation');return `/system/bin/sh '${moduleRoot}/probe.sh' ${action}`;}
+export function reportPageCommand(revision,kind,page,database){
+  if(typeof revision!=='string'||!/^[a-f0-9]{32}$/.test(revision)||!['databases','opaque','changes','tables'].includes(kind)||!Number.isSafeInteger(page)||page<0)throw Error('Invalid report page');
+  if(kind==='tables'&&(!Number.isSafeInteger(database)||database<0))throw Error('Invalid database index');
+  return `/system/bin/sh '${moduleRoot}/probe.sh' view-page ${revision} ${kind==='tables'?'tables-'+database:kind} ${page}`;
+}
+export function installedInfo(installed,pending=''){
+  function props(text){const values={};for(const line of text.split(/\r?\n/)){const equal=line.indexOf('=');if(equal>0)values[line.slice(0,equal).trim()]=line.slice(equal+1).trim();}return values;}
+  const current=props(installed),next=props(pending),valid=current.id==='xhs_local_data_probe';
+  return {status:valid?'ok':'metadata-unavailable',installedVersion:valid?current.version||'':'',updateConfigured:valid&&/^https:\/\//.test(current.updateJson||''),updateJson:valid?current.updateJson||'':'',rebootRequired:next.id==='xhs_local_data_probe'&&next.versionCode!==current.versionCode,pendingVersion:next.version||''};
+}
+function validJobId(id){return typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,39}$/.test(id);}
+export function noteJobStartCommand(action,config,jobId){
+  if(!['catalog','configure','identities'].includes(action))throw Error('Unsupported note job');
+  if(!validJobId(jobId))throw Error('Invalid note job ID');
+  return noteCommand(action,config).replace("notes.sh' "+action,"notes.sh' job-start "+action+' '+jobId);
+}
+export function noteJobResultCommand(action,jobId){
+  if(!['catalog','configure','identities'].includes(action))throw Error('Unsupported note job');
+  if(!validJobId(jobId))throw Error('Invalid note job ID');
+  return `/system/bin/sh '${moduleRoot}/notes.sh' job-result ${action} ${jobId}`;
+}
 export function noteCommand(action,config){
   if(!['catalog','report','sample','start','stop','configure','identities','identity-report','identity-export'].includes(action))throw Error('Unsupported note operation');
   const base=`/system/bin/sh '${moduleRoot}/notes.sh' ${action}`;
