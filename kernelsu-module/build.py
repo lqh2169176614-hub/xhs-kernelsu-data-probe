@@ -30,8 +30,13 @@ def version_code(version):
 
 def _github_url(url):
     parts = urlsplit(url)
-    if parts.scheme != "https" or parts.hostname not in ("github.com", "www.github.com"):
+    if (parts.scheme != "https" or parts.hostname != "github.com"
+            or parts.netloc != "github.com" or parts.query or parts.fragment):
         raise ValueError("URL must use HTTPS on github.com")
+    path_parts = parts.path.split("/")
+    if len(path_parts) < 3:
+        raise ValueError("URL must identify a GitHub repository")
+    validate_repository("/".join(path_parts[1:3]))
     return parts
 
 
@@ -39,7 +44,8 @@ def validate_repository(repository):
     if not isinstance(repository, str) or repository.count("/") != 1:
         raise ValueError("repository must have the form owner/repository")
     owner, name = repository.split("/", 1)
-    if (not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", owner)
+    if (not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", owner)
+            or "--" in owner
             or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
             or name in (".", "..") or name.endswith(".")):
         raise ValueError("repository must use valid GitHub owner/repository names")
@@ -47,8 +53,13 @@ def validate_repository(repository):
 
 def release_manifest(version, url, changelog, archive_bytes):
     parts = _github_url(url)
-    if not re.fullmatch(r"/[^/]+/[^/]+/releases/download/v\d+\.\d+\.\d+/[^/]+\.zip", parts.path):
+    match = re.fullmatch(r"/([^/]+)/([^/]+)/releases/download/(v\d+\.\d+\.\d+)/([A-Za-z0-9_.-]+\.zip)", parts.path)
+    if not match or match[3] != "v" + version.removeprefix("v"):
         raise ValueError("ZIP URL must identify a versioned GitHub release asset")
+    changelog_parts = _github_url(changelog)
+    expected_notes_path = f"/{match[1]}/{match[2]}/releases/download/{match[3]}/changelog.md"
+    if changelog_parts.path != expected_notes_path:
+        raise ValueError("changelog must point to changelog.md in the same GitHub release")
     return {
         "version": version,
         "versionCode": version_code(version),
@@ -132,7 +143,10 @@ def build(version="v0.3.0", repository=None, changelog="本机数据诊断模块
     manifest = None
     if repository:
         zip_url = f"https://github.com/{repository}/releases/download/{tag}/{archive.name}"
-        manifest = release_manifest(tag, zip_url, changelog, archive_bytes)
+        notes_url = f"https://github.com/{repository}/releases/download/{tag}/changelog.md"
+        manifest = release_manifest(tag, zip_url, notes_url, archive_bytes)
+        notes = f"# {tag}\n\n{changelog.strip()}\n\n当前为本机数据诊断模块，尚未实现自动私信。\n"
+        (out / "changelog.md").write_text(notes, encoding="utf-8")
         (out / "update.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"archive": str(archive), "bytes": archive.stat().st_size, "sha256": digest,
                       "version": tag, "versionCode": code, "updateJson": update_json_url,

@@ -2,6 +2,8 @@
 
 手机端 KernelSU 模块，用于检查小红书互动缓存的数据来源。无需 ADB。数据库解析运行在用户态；本项目不是内核 LKM，不提供自动私信或规避平台检测的能力。
 
+[GitHub 仓库](https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe) · [最新模块下载](https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest)
+
 ## 云更新
 
 发布的模块包包含 KernelSU Manager 的 `updateJson` 地址。Manager 从 GitHub Releases 检查版本、显示更新并由用户确认安装。后续维护只需推送一个 `vMAJOR.MINOR.PATCH` 标签，GitHub Actions 会运行检查、构建 ZIP 和更新清单，并创建 Release。
@@ -17,10 +19,10 @@ powershell -ExecutionPolicy Bypass -File android-data-probe/tests/run.ps1
 node --test kernelsu-module/tests/model.test.mjs
 python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
-python kernelsu-module/build.py --version v0.3.0 --repository OWNER/xhs-kernelsu-data-probe
+python kernelsu-module/build.py --version v0.3.0 --repository lqh2169176614-hub/xhs-kernelsu-data-probe
 ```
 
-ZIP、SHA256 和 `update.json` 输出到 `kernelsu-module/dist/`。GitHub Actions 在推送版本标签时自动构建并上传 Release。
+ZIP、SHA256、`update.json` 与 `changelog.md` 输出到 `kernelsu-module/dist/`。GitHub Actions 在推送版本标签时自动构建，先将资产上传到草稿 Release，再公开，避免更新清单提前指向未上传的 ZIP。已公开的版本不覆盖重发。
 
 ## 读取范围
 

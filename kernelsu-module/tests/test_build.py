@@ -1,5 +1,12 @@
 import importlib.util
 import unittest
+import contextlib
+import hashlib
+import io
+import json
+import tempfile
+from unittest.mock import patch
+import zipfile
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location("ksu_build", Path(__file__).parents[1] / "build.py")
@@ -23,10 +30,12 @@ class CloudReleaseTests(unittest.TestCase):
         update_url = f"https://github.com/{repository}/releases/latest/download/update.json"
         zip_url = f"https://github.com/{repository}/releases/download/v0.3.0/xhs-kernelsu-data-probe-v0.3.0.zip"
         content = b"valid module zip bytes"
-        manifest = BUILD.release_manifest("v0.3.0", zip_url, "Features and fixes", content)
+        notes_url = f"https://github.com/{repository}/releases/download/v0.3.0/changelog.md"
+        manifest = BUILD.release_manifest("v0.3.0", zip_url, notes_url, content)
         self.assertEqual(set(manifest), {"version", "versionCode", "zipUrl", "changelog", "sha256"})
         self.assertEqual(manifest["versionCode"], 3000)
         self.assertEqual(manifest["sha256"], BUILD.hashlib.sha256(content).hexdigest())
+        self.assertEqual(manifest["changelog"], notes_url)
         source = (Path(__file__).parents[1] / "module.prop").read_text(encoding="utf-8")
         prop = BUILD.render_module_prop(source, "v0.3.0", update_url)
         self.assertIn("versionCode=3000", prop)
@@ -47,7 +56,7 @@ class CloudReleaseTests(unittest.TestCase):
             BUILD.render_module_prop("id=x\n", "v1.0.0", "https://evil.example/update.json")
 
     def test_cloud_build_embeds_repo_bound_update_manifest(self):
-        result = BUILD.release_manifest('v0.3.1', 'https://github.com/alice/xhs-kernelsu-data-probe/releases/download/v0.3.1/xhs-kernelsu-data-probe-v0.3.1.zip', 'Fixes', b'zip')
+        result = BUILD.release_manifest('v0.3.1', 'https://github.com/alice/xhs-kernelsu-data-probe/releases/download/v0.3.1/xhs-kernelsu-data-probe-v0.3.1.zip', 'https://github.com/alice/xhs-kernelsu-data-probe/releases/download/v0.3.1/changelog.md', b'zip')
         self.assertEqual(result['versionCode'], 3001)
         self.assertIn('github.com/alice/xhs-kernelsu-data-probe/releases/latest/download/update.json',
                       BUILD.render_module_prop((BUILD.MODULE / 'module.prop').read_text(encoding='utf-8'), 'v0.3.1', 'https://github.com/alice/xhs-kernelsu-data-probe/releases/latest/download/update.json'))
@@ -56,6 +65,41 @@ class CloudReleaseTests(unittest.TestCase):
         for value in ('owner/repo/extra','../repo','owner/../repo','owner;whoami/repo','owner/.','owner/..','owner/repo.'):
             with self.subTest(value=value), self.assertRaises(SystemExit):
                 BUILD.build('v0.3.1', value)
+
+    def test_manifest_rejects_mismatched_release_and_notes(self):
+        zip_url = 'https://github.com/alice/module/releases/download/v0.3.0/module.zip'
+        notes_url = 'https://github.com/alice/module/releases/download/v0.3.0/changelog.md'
+        with self.assertRaises(ValueError):
+            BUILD.release_manifest('v0.3.1', zip_url, notes_url, b'x')
+        for notes in ('plain text', 'https://github.com/bob/other/releases/download/v0.3.0/changelog.md'):
+            with self.subTest(notes=notes), self.assertRaises(ValueError):
+                BUILD.release_manifest('v0.3.0', zip_url, notes, b'x')
+
+    def test_cloud_package_has_downloadable_notes_and_matching_hash(self):
+        with tempfile.TemporaryDirectory() as task_dir:
+            root = Path(task_dir)
+            module = root / 'module'
+            module.mkdir()
+            (module / 'module.prop').write_text('id=xhs_local_data_probe\nversion=v0.2.0\nversionCode=200\n', encoding='utf-8')
+            for filename in BUILD.FILES:
+                target = module / filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('#!/system/bin/sh\n' if filename.endswith('.sh') else 'test', encoding='utf-8')
+            apk = root / 'probe.apk'
+            with zipfile.ZipFile(apk, 'w') as archive:
+                archive.writestr('AndroidManifest.xml', b'manifest')
+                archive.writestr('classes.dex', b' '.join((b'local/xhs/dataprobe/RootProbe;', b'local/xhs/dataprobe/Snapshot;', b'local/xhs/dataprobe/ReportDiff;', b'kernelEnvironment')))
+            with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), contextlib.redirect_stdout(io.StringIO()):
+                BUILD.build('v0.3.0', 'alice/module', 'Test release notes')
+            manifest = json.loads((module / 'dist/update.json').read_text(encoding='utf-8'))
+            packaged = module / 'dist/xhs-kernelsu-data-probe-v0.3.0.zip'
+            self.assertEqual(manifest['sha256'], hashlib.sha256(packaged.read_bytes()).hexdigest())
+            self.assertEqual(manifest['changelog'], 'https://github.com/alice/module/releases/download/v0.3.0/changelog.md')
+            self.assertIn('Test release notes', (module / 'dist/changelog.md').read_text(encoding='utf-8'))
+            with zipfile.ZipFile(packaged) as archive:
+                props = archive.read('module.prop').decode()
+                self.assertIn('versionCode=3000', props)
+                self.assertIn('updateJson=https://github.com/alice/module/releases/latest/download/update.json', props)
 
 
 if __name__ == "__main__":

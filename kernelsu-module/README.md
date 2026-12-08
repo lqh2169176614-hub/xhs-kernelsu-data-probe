@@ -9,10 +9,12 @@
 Release 构建时，`build.py --repository OWNER/REPO` 把以下地址写入发布 ZIP 的 `module.prop`：
 
 ```text
-https://github.com/OWNER/REPO/releases/latest/download/update.json
+https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest/download/update.json
 ```
 
-清单的 `version`、单调递增 `versionCode`、版本化 `zipUrl` 与 `changelog` 用于 KernelSU Manager 检查更新。GitHub Actions 会在推送语义化版本标签（例如 `v0.3.0`）时构建模块并上传 ZIP、`update.json` 和 SHA256。
+清单的 `version`、单调递增 `versionCode`、版本化 `zipUrl` 与更新说明 URL `changelog` 用于 KernelSU Manager 检查更新。GitHub Actions 会在推送语义化版本标签（例如 `v0.3.0`）时构建模块，先上传 ZIP、`update.json`、`changelog.md` 和 SHA256 到草稿 Release，全部完成后再公开。
+
+已公开版本不覆盖重发，修复需要新的版本标签。较旧的版本标签不会覆盖当前 Latest 指向。清单中的 SHA256 供独立核对下载内容使用，不假定所有 KernelSU Manager 版本都会校验这个附加字段。
 
 安装带有 `updateJson` 的模块后，在 KernelSU Manager 的模块页检查更新并由用户点击安装。管理器不会在设备上静默安装更新。
 
@@ -70,7 +72,7 @@ python kernelsu-module/build.py
 生成包含 GitHub 云更新地址的 Release ZIP：
 
 ```powershell
-python kernelsu-module/build.py --version v0.3.0 --repository OWNER/xhs-kernelsu-data-probe
+python kernelsu-module/build.py --version v0.3.0 --repository lqh2169176614-hub/xhs-kernelsu-data-probe
 ```
 
 GitHub Actions 在推送 `vMAJOR.MINOR.PATCH` 标签时运行测试、构建 APK 与 ZIP，并发布 ZIP、`update.json` 和 SHA256。新版本先递增语义化版本，再对对应代码提交打标签并推送。

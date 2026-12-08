@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: module-release-${{ github.ref }}
+  group: module-releases
   cancel-in-progress: false
 
 jobs:
@@ -82,7 +82,7 @@ jobs:
           $actualHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($manifest.sha256 -ne $actualHash) { throw 'Update manifest SHA256 mismatch' }
 
-      - name: Create or refresh GitHub Release assets
+      - name: Upload all assets before publishing the Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,14 +92,25 @@ jobs:
           $assets = @(
             "kernelsu-module/dist/xhs-kernelsu-data-probe-$env:RELEASE_VERSION.zip",
             'kernelsu-module/dist/update.json',
+            'kernelsu-module/dist/changelog.md',
             "kernelsu-module/dist/xhs-kernelsu-data-probe-$env:RELEASE_VERSION.zip.sha256"
           )
           foreach ($asset in $assets) { if (!(Test-Path -LiteralPath $asset)) { throw "Missing release asset: $asset" } }
-          gh release view $env:RELEASE_VERSION *> $null
+          $releaseJson = gh release view $env:RELEASE_VERSION --json isDraft
           if ($LASTEXITCODE -eq 0) {
+            $existing = $releaseJson | ConvertFrom-Json
+            if (!$existing.isDraft) { throw 'This version is already published. Use a new version tag instead of replacing a published update.' }
             gh release upload $env:RELEASE_VERSION @assets --clobber
             if ($LASTEXITCODE -ne 0) { throw 'Could not upload GitHub Release assets' }
           } else {
-            gh release create $env:RELEASE_VERSION @assets --title "KernelSU 本机数据诊断 $env:RELEASE_VERSION" --notes 'KernelSU Manager 可通过模块内 updateJson 检查本版本。更新包、update.json 和 SHA256 随 Release 发布。' --latest --verify-tag
+            gh release create $env:RELEASE_VERSION @assets --draft --title "KernelSU 本机数据诊断 $env:RELEASE_VERSION" --notes-file kernelsu-module/dist/changelog.md --verify-tag
             if ($LASTEXITCODE -ne 0) { throw 'Could not create GitHub Release' }
           }
+          $latestTag = gh release view --json tagName --jq .tagName
+          $markLatest = $true
+          if ($LASTEXITCODE -eq 0 -and $latestTag -match '^v\d+\.\d+\.\d+$') {
+            $markLatest = [version]$env:RELEASE_VERSION.TrimStart('v') -gt [version]$latestTag.TrimStart('v')
+          }
+          $latestFlag = if ($markLatest) { '--latest=true' } else { '--latest=false' }
+          gh release edit $env:RELEASE_VERSION --draft=false $latestFlag
+          if ($LASTEXITCODE -ne 0) { throw 'Assets are staged but Release publication failed' }

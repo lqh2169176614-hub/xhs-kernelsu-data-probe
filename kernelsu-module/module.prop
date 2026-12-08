@@ -4,4 +4,4 @@ version=v0.3.0
 versionCode=3000
 author=Local Workspace
 description=手机本地数据诊断：私有只读快照、缓存变化对比、WebUI 进度与取消、手动导出。无需 ADB，当前不含私信发送。
-# updateJson is inserted by the release workflow once the public repository is known.
+updateJson=https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest/download/update.json
