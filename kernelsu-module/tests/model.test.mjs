@@ -11,3 +11,9 @@ test('note bridge accepts only fixed operations and exact IDs',()=>{
   for(const action of ['start;reboot','send','notify'])assert.throws(()=>noteCommand(action));
   for(const change of [{ownerId:'a; reboot'},{noteId:'../notes'},{pollSeconds:0},{pollSeconds:30.5},{likes:'true'},{likes:false,favorites:false}])assert.throws(()=>noteCommand('configure',{...config,...change}));
 });
+test('public account lookup stays separate from internal IDs and cannot inject commands',()=>{
+  assert.match(noteCommand('identities',{publicId:'12345678901'}),/identities '12345678901'$/);
+  assert.match(noteCommand('identities',{publicId:'Example_user-1'}),/identities 'Example_user-1'$/);
+  assert.equal(noteCommand('identities',{publicId:''}),noteCommand('identities'));
+  for(const publicId of ['x;reboot',"a'",'$(id)','a b','../x','a'.repeat(33),12345678901])assert.throws(()=>noteCommand('identities',{publicId}));
+});

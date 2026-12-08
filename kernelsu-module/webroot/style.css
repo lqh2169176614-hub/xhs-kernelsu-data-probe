@@ -2,3 +2,4 @@
 .cloud-card .card-head a{font-size:10px;color:#8b9b7b;text-decoration:none}.cloud-card .card-head a:hover{text-decoration:underline}.update-pill{font-size:9px;color:#758a5f;background:#eff5e8;border:1px solid #e1ead8;border-radius:12px;padding:3px 8px}
 
 #note-select{width:100%;padding:10px;margin-top:8px;border:1px solid #dfe6d9;border-radius:6px;background:transparent;color:inherit}.note-settings{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:14px;font-size:11px;color:#8a9c80}.note-settings input[type=number]{width:75px;padding:6px;border:1px solid #dfe6d9;border-radius:4px;background:transparent;color:inherit}.note-settings input[type=checkbox]{accent-color:#ed596f}#note-summary{white-space:pre-wrap;margin-top:12px}
+#identity-known-id{display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:8px;border:1px solid #dfe6d9;border-radius:6px;background:transparent;color:inherit}#identity-summary{white-space:pre-wrap;margin-top:12px}

@@ -88,7 +88,7 @@ class CloudReleaseTests(unittest.TestCase):
             apk = root / 'probe.apk'
             with zipfile.ZipFile(apk, 'w') as archive:
                 archive.writestr('AndroidManifest.xml', b'manifest')
-                archive.writestr('classes.dex', b' '.join((b'local/xhs/dataprobe/RootProbe;', b'local/xhs/dataprobe/Snapshot;', b'local/xhs/dataprobe/ReportDiff;', b'local/xhs/dataprobe/NoteMonitor;', b'local/xhs/dataprobe/InteractionCacheProbe;', b'kernelEnvironment')))
+                archive.writestr('classes.dex', b' '.join((b'local/xhs/dataprobe/RootProbe;', b'local/xhs/dataprobe/Snapshot;', b'local/xhs/dataprobe/ReportDiff;', b'local/xhs/dataprobe/NoteMonitor;', b'local/xhs/dataprobe/InteractionCacheProbe;', b'local/xhs/dataprobe/KnownAccountLookup;', b'kernelEnvironment')))
             with patch.object(BUILD, 'MODULE', module), patch.object(BUILD, 'APK', apk), contextlib.redirect_stdout(io.StringIO()):
                 BUILD.build('v0.3.0', 'alice/module', 'Test release notes')
             manifest = json.loads((module / 'dist/update.json').read_text(encoding='utf-8'))

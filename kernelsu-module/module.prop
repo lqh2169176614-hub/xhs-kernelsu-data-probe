@@ -1,7 +1,7 @@
 id=xhs_local_data_probe
 name=小红书本地数据诊断
-version=v0.4.1
-versionCode=4001
+version=v0.4.2
+versionCode=4002
 author=Local Workspace
-description=直接读取笔记计数，查找关联用户、笔记和动作的本机缓存候选记录并导出字段来源；候选身份待真机核验，当前不含私信发送。
+description=直接读取笔记计数与身份候选，支持按已知小红书号核对缓存中的内部用户 ID；账号对应关系不代表已确认点赞/收藏，当前不含私信发送。
 updateJson=https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest/download/update.json

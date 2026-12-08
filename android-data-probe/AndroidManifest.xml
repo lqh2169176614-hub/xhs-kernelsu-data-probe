@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.xhs.dataprobe" android:versionCode="5" android:versionName="0.4.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.xhs.dataprobe" android:versionCode="6" android:versionName="0.4.2">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
   <queries><package android:name="com.xingin.xhs"/><package android:name="me.weishu.kernelsu"/></queries>
   <application android:label="小红书本机数据诊断" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:usesCleartextTraffic="false">

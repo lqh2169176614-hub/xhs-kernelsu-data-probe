@@ -26,6 +26,7 @@ public final class InteractionCacheProbe {
     private static final int MAX_FILE_BYTES=1_000_000,MAX_FILES=120,MAX_ENTRIES=1500,MAX_NODES=12000,MAX_CANDIDATES=128;
     private static final long MAX_BYTES=8_000_000L;
     private final String ownerId,noteId;
+    private final KnownAccountLookup knownAccount;
     private final JSONArray candidates=new JSONArray();
     private final JSONArray schemas=new JSONArray();
     private final Set<String> seen=new HashSet<>();
@@ -35,8 +36,11 @@ public final class InteractionCacheProbe {
     private boolean limited,missing,schemasTruncated;
 
     public InteractionCacheProbe(String ownerId,String noteId) {
+        this(ownerId,noteId,"");
+    }
+    public InteractionCacheProbe(String ownerId,String noteId,String publicId) {
         if(!NoteCache.validId(ownerId)||!NoteCache.validId(noteId))throw new IllegalArgumentException("invalid-selected-note");
-        this.ownerId=ownerId;this.noteId=noteId;
+        this.ownerId=ownerId;this.noteId=noteId;this.knownAccount=new KnownAccountLookup(publicId);
     }
 
     public JSONObject scan(File directory)throws Exception {
@@ -82,6 +86,7 @@ public final class InteractionCacheProbe {
             .put("oversizedFiles",oversized)
             .put("budgetReached",limited).put("candidates",candidates).put("verifiedInteractionCount",0)
             .put("sourceSchemas",schemas).put("sourceSchemasTruncated",schemasTruncated)
+            .put("knownAccount",knownAccount.result(candidates))
             .put("identityReadiness",candidates.length()>0?"candidates-require-source-verification":"no-supported-identity-records")
             .put("source","com.xingin.xhs:user0/cache").put("notificationAccess",false).put("screenRecognition",false)
             .put("networkUsed",false).put("sendingReady",false);
@@ -127,12 +132,12 @@ public final class InteractionCacheProbe {
             for(int index=0;index<list.length();index++)walk(list.get(index),location+"["+index+"]",inheritedNote,memberKind,depth+1,source);
         }else if(value instanceof JSONObject) {
             JSONObject object=(JSONObject)value;
+            knownAccount.observe(object,source,location);
             describe(object,source,location);
             String explicitNote=id(object,"note_id","noteId");
-            if((object.has("note_id")||object.has("noteId"))&&explicitNote==null)return;
-            String selected=explicitNote!=null?explicitNote:inheritedNote;
-            // A foreign note is a boundary; its nested records must never inherit the selected note.
-            if(explicitNote!=null&&!noteId.equals(explicitNote))return;
+            // Explicit foreign or malformed note fields stop selected-note inheritance;
+            // account mappings can still be found in unrelated cached profiles.
+            String selected=object.has("note_id")||object.has("noteId")?explicitNote:inheritedNote;
             String action=action(object);
             if(memberKind!=null) {
                 // Only named liker/collector arrays give user.id an interaction context.

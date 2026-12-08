@@ -109,7 +109,7 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
         dex = apk.read("classes.dex")
         for marker in (b"local/xhs/dataprobe/RootProbe;", b"local/xhs/dataprobe/Snapshot;",
                        b"local/xhs/dataprobe/ReportDiff;", b"local/xhs/dataprobe/NoteMonitor;",
-                       b"local/xhs/dataprobe/InteractionCacheProbe;", b"kernelEnvironment"):
+                       b"local/xhs/dataprobe/InteractionCacheProbe;", b"local/xhs/dataprobe/KnownAccountLookup;", b"kernelEnvironment"):
             if marker not in dex:
                 raise SystemExit("Rebuild APK with the current diagnostic engine")
 

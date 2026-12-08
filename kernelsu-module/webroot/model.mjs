@@ -4,6 +4,11 @@ export function operationCommand(action){if(!allowed.has(action))throw Error('Un
 export function noteCommand(action,config){
   if(!['catalog','report','sample','start','stop','configure','identities','identity-report','identity-export'].includes(action))throw Error('Unsupported note operation');
   const base=`/system/bin/sh '${moduleRoot}/notes.sh' ${action}`;
+  if(action==='identities'){
+    const publicId=config?.publicId??'';
+    if(typeof publicId!=='string'||publicId!==''&&!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(publicId))throw Error('请输入有效的小红书号：字母、数字、下划线或短横线，最多 32 位');
+    return publicId?`${base} '${publicId}'`:base;
+  }
   if(action!=='configure')return base;
   if(!config||!['ownerId','noteId'].every(k=>/^[a-f0-9]{24}$/.test(config[k]))||!Number.isInteger(config.pollSeconds)||config.pollSeconds<10||config.pollSeconds>300||typeof config.likes!=='boolean'||typeof config.favorites!=='boolean'||(!config.likes&&!config.favorites))throw Error('请检查所选笔记和采样设置');
   return `${base} ${config.ownerId} ${config.noteId} ${config.pollSeconds} ${config.likes} ${config.favorites}`;

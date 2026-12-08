@@ -26,7 +26,9 @@ public final class NoteMonitor {
                     System.out.println(monitor.configure(args[3],args[4],args[5],args[6],args[7]));break;
                 case "sample":System.out.println(monitor.sample());break;
                 case "report":System.out.println(monitor.current());break;
-                case "identities":System.out.println(monitor.identities());break;
+                case "identities":
+                    if(args.length<3||args.length>4)throw new IOException("invalid-identity-arguments");
+                    System.out.println(monitor.identities(args.length==4?args[3]:""));break;
                 case "identity-report":System.out.println(monitor.identityReport());break;
                 case "watch":monitor.watch();break;
                 default:throw new IOException("unsupported-monitor-operation");
@@ -38,7 +40,8 @@ public final class NoteMonitor {
         JSONObject value=ReportFiles.read(file("identity-candidates.json"));
         return value==null?new JSONObject().put("status","not-scanned").put("sendingReady",false):value;
     }
-    private JSONObject identities()throws Exception {
+    private JSONObject identities(String publicId)throws Exception {
+        if(!publicId.isEmpty()&&!KnownAccountLookup.validPublicId(publicId))throw new IOException("invalid-public-account-id");
         JSONObject config=ReportFiles.read(file("note-config.json"));if(config==null)throw new IOException("choose-note-first");
         String owner=config.optString("ownerId"),note=config.optString("noteId");
         if(!NoteCache.validId(owner)||!NoteCache.validId(note))throw new IOException("invalid-saved-note-config");
@@ -46,7 +49,7 @@ public final class NoteMonitor {
         try(java.io.FileOutputStream stream=new java.io.FileOutputStream(file("identity-scan.lock"));
             java.nio.channels.FileLock lock=stream.getChannel().tryLock()) {
             if(lock==null)throw new IOException("identity-scan-already-running");
-            JSONObject value=new InteractionCacheProbe(owner,note).scan(new File("/data/user/0/com.xingin.xhs/cache"));
+            JSONObject value=new InteractionCacheProbe(owner,note,publicId).scan(new File("/data/user/0/com.xingin.xhs/cache"));
             ReportFiles.write(file("identity-candidates.json"),value);return value;
         }
     }

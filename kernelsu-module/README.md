@@ -1,4 +1,4 @@
-# KernelSU 本地数据诊断 v0.4.1
+# KernelSU 本地数据诊断 v0.4.2
 
 此模块借助 KernelSU 的内核授权在手机上运行，通过私有数据库快照检查本地互动缓存。无需 ADB、电脑常驻或界面识别。它是 KernelSU 授权模块，数据库解析仍在用户态，尚不是新编写的 LKM 或自动私信成品。
 
@@ -17,6 +17,14 @@ https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest/dow
 已公开版本不覆盖重发，修复需要新的版本标签。较旧的版本标签不会覆盖当前 Latest 指向。清单中的 SHA256 供独立核对下载内容使用，不假定所有 KernelSU Manager 版本都会校验这个附加字段。
 
 安装带有 `updateJson` 的模块后，在 KernelSU Manager 的模块页检查更新并由用户点击安装。管理器不会在设备上静默安装更新。
+
+## v0.4.2 已知小红书号核对
+
+新增可选输入「已知互动者的小红书号」。主页展示的公开小红书号（`red_id`）和缓存中的内部用户 ID（目前支持已观察到的 24 位十六进制 `userid/user_id/userId`）分开处理；不把公开号码直接填为内部 ID，也不处理手机号反查。
+
+在小红书手动打开目标账号主页，使应用有机会同步公开账号信息，再回到模块，选中自己的笔记并填写小红书号，点击「查找互动 ID」。仅当同一缓存对象里同时出现匹配的 `red_id/redId` 与内部用户 ID，才列出账号对应候选。找到账号不代表已确认该账号点赞或收藏；只有独立互动候选里的用户 ID 与唯一对应候选一致，才计入「关联互动候选」。这些结果仍未验证，不能触发私信。
+
+`knownAccount` 单独输出「未找到号码」「有号码但无受支持的内部 ID」「对应候选」「对应冲突」等状态。报告中可能包含用户输入的小红书号和对应候选，保存在手机本地，仅由用户手动导出。未请求核对时，不导出额外账号对应关系。对号码与内部 ID 的核对已做主机测试，尚未在新手机数据中验证。
 
 ## v0.4.1 直接互动身份数据源查找
 
@@ -59,7 +67,7 @@ WebUI 的「笔记数据采样」直接读取 `cache/profile/public_posts/<作�
 
 ## 安装使用
 
-1. 将 `dist/xhs-kernelsu-data-probe-v0.4.1.zip` 复制到手机或从 GitHub Release 下载，在 KernelSU → 模块 → 本地安装；已安装 v0.3.0 或更新版本可在管理器检查云更新。
+1. 将 `dist/xhs-kernelsu-data-probe-v0.4.2.zip` 复制到手机或从 GitHub Release 下载，在 KernelSU → 模块 → 本地安装；已安装 v0.3.0 或更新版本可在管理器检查云更新。
 2. 按管理器提示完成安装/重启，解锁手机后打开本模块 WebUI。
 3. 点击「开始扫描」。第一次完整扫描建立有效基线。
 4. 让测试笔记产生一条新的点赞或收藏，并由小红书同步到手机，然后再次扫描。
@@ -111,12 +119,12 @@ python kernelsu-module/build.py
 生成包含 GitHub 云更新地址的 Release ZIP：
 
 ```powershell
-python kernelsu-module/build.py --version v0.4.1 --repository lqh2169176614-hub/xhs-kernelsu-data-probe
+python kernelsu-module/build.py --version v0.4.2 --repository lqh2169176614-hub/xhs-kernelsu-data-probe
 ```
 
 GitHub Actions 在推送 `vMAJOR.MINOR.PATCH` 标签时运行测试、构建 APK 与 ZIP，并发布 ZIP、`update.json` 和 SHA256。新版本先递增语义化版本，再对对应代码提交打标签并推送。
 
-已通过 34 项快照核心检查、20 项笔记计数检查、24 项身份候选检查、4 项 WebUI 模型测试、8 项发布清单测试、APK 编译/签名校验及 ZIP 内容完整性检查。已有主账号缓存样本回放未找到候选用户 ID。快照引擎和笔记计数读取/采样停止此前已在 Android 16 真机执行；v0.4.1 的新身份查找尚未在真机执行。经过验证的互动用户识别和私信发送仍未实现，完整 WebUI/安装设备回归待验证。
+已通过 34 项快照核心检查、20 项笔记计数检查、36 项身份候选与账号对应检查、5 项 WebUI 模型测试、8 项发布清单测试、APK 编译/签名校验及 ZIP 内容完整性检查。已有主账号缓存样本回放未找到候选用户 ID。快照引擎和笔记计数读取/采样停止此前已在 Android 16 真机执行；新增身份查找及账号对应核对尚未在真机执行。经过验证的互动用户识别和私信发送仍未实现，完整 WebUI/安装设备回归待验证。
 
 主机测试使用 Maven Central 的 `org.json:json:20240303`，首次运行按固定 SHA256 下载，仅用于测试，不打进 APK。模块本地打包 KernelSU 官方 `kernelsu@3.3.0` WebUI 库及 Apache 2.0 许可副本，无 CDN。
 

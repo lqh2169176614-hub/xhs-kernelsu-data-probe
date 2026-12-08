@@ -91,6 +91,13 @@ function renderIdentities(value){
   byId('identity-summary').textContent=`笔记 ${value.noteId}\n检查 ${value.filesRead} 个文件 · JSON ${value.jsonFiles} 个 · 候选记录 ${candidates.length} 条\n查找时间：${formatTime(value.createdEpochMs)} · 已验证互动 0 条`;
   byId('identity-message').textContent=(value.status==='partial'?'部分文件未能检查，不能据此判断互动是否存在。':'')+(candidates.length?'候选 ID 的字段结构符合条件，仍需核对真实来源与测试互动。私信发送不可用。':'未找到受支持的用户互动明细；计数、作者 ID 和评论者 ID 不能替代点赞者或收藏者 ID。');
   for(const candidate of candidates){const row=node('div',`${candidate.kind==='like'?'点赞':'收藏'}候选用户：${candidate.actorId}`,'change');row.append(node('small','待核验 · '+candidate.sourcePath));row.append(node('small',candidate.jsonPath));list.append(row);}
+  const account=value.knownAccount;
+  if(account?.requestedRedId){
+    const statuses={'not-found':'缓存里未找到该小红书号','red-id-without-supported-internal-id':'找到小红书号，尚无受支持的内部 ID','mapping-candidate':'找到账号对应的内部 ID 候选','conflicting-mappings':'缓存中的账号对应关系有冲突'};
+    list.append(node('p',`${account.requestedRedId}：${statuses[account.lookupStatus]||'待核对'}`,'help'));
+    for(const mapping of account.mappings||[]){const row=node('div',`账号内部 ID 候选：${mapping.internalUserId}`,'change');row.append(node('small',`${mapping.sourcePath} · ${mapping.jsonPath}`));list.append(row);}
+    list.append(node('p',`关联到 ${account.matchedInteractionCandidateCount||0} 条互动候选。找到账号只能确认缓存中的对应关系，实际点赞或收藏仍待验证。`,'help'));
+  }
 }
 byId('identity-scan').addEventListener('click',async()=>{
   if(noteBusy)return;noteBusy=true;byId('identity-scan').disabled=true;
@@ -98,7 +105,7 @@ byId('identity-scan').addEventListener('click',async()=>{
   try{
     const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));
     if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteCall('configure',config);
-    renderIdentities(JSON.parse(await noteCall('identities')));
+    renderIdentities(JSON.parse(await noteCall('identities',{publicId:byId('identity-known-id').value.trim()})));
   }catch(error){byId('identity-message').textContent=error.message;}
   finally{noteBusy=false;byId('identity-scan').disabled=false;await refreshNote();}
 });

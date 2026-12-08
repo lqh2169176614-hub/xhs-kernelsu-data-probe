@@ -19,8 +19,13 @@ alive() {
 }
 
 case "${1:-report}" in
-  catalog|report|identities|identity-report)
+  catalog|report|identity-report)
     /system/bin/app_process /system/bin local.xhs.dataprobe.NoteMonitor --workdir "$STATE" "$1"
+    ;;
+  identities)
+    shift
+    [ "$#" -le 1 ] || { echo 'Only one optional public account ID is accepted.';exit 1; }
+    /system/bin/app_process /system/bin local.xhs.dataprobe.NoteMonitor --workdir "$STATE" identities "$@"
     ;;
   identity-export)
     [ -s "$STATE/identity-candidates.json" ] || { echo 'Run an identity source scan first.';exit 1; }

@@ -14,8 +14,11 @@ public class InteractionCacheTest {
     interface Task{void run()throws Exception;}
     static JSONObject event(String actor,String action)throws Exception{return new JSONObject().put("actor_id",actor).put("note_id",NOTE).put("action",action);}
     static JSONObject scan(String json)throws Exception {
+        return scan(json,"");
+    }
+    static JSONObject scan(String json,String publicId)throws Exception {
         Path cache=Files.createTempDirectory("xhs-interactions-");
-        try {write(cache.resolve("event-cache"),json);return new InteractionCacheProbe(OWNER,NOTE).scan(cache.toFile());}
+        try {write(cache.resolve("event-cache"),json);return new InteractionCacheProbe(OWNER,NOTE,publicId).scan(cache.toFile());}
         finally{remove(cache);}
     }
     static void write(Path file,String text)throws Exception {Files.createDirectories(file.getParent());Files.write(file,text.getBytes(StandardCharsets.UTF_8));}
@@ -59,6 +62,27 @@ public class InteractionCacheTest {
         JSONObject limited=scan(many.toString());check(limited.getBoolean("budgetReached")&&limited.getJSONArray("candidates").length()==128&&limited.getString("status").equals("partial"),"candidate limit is visible and does not claim complete coverage");
         root=Files.createTempDirectory("xhs-interaction-missing-");remove(root);
         check(new InteractionCacheProbe(OWNER,NOTE).scan(root.toFile()).getString("status").equals("cache-unavailable"),"missing cache is not mistaken for no interactions");
+        String publicId="12345678901";
+        JSONObject profile=new JSONObject().put("red_id",publicId).put("userid",ACTOR);
+        JSONObject account=scan(profile.toString(),publicId);
+        JSONObject lookup=account.getJSONObject("knownAccount");
+        check(lookup.getString("lookupStatus").equals("mapping-candidate")&&lookup.getJSONArray("mappings").getJSONObject(0).getString("internalUserId").equals(ACTOR),"public red_id maps to an explicitly colocated internal user ID");
+        check(account.getJSONArray("candidates").length()==0&&lookup.getInt("matchedInteractionCandidateCount")==0&&!lookup.getBoolean("interactionVerified"),"an account profile does not prove a like or favorite");
+        lookup=scan(new JSONArray().put(profile).put(event(ACTOR,"like")).toString(),publicId).getJSONObject("knownAccount");
+        check(lookup.getInt("matchedInteractionCandidateCount")==1&&!lookup.getBoolean("interactionVerified")&&!lookup.getBoolean("sendingReady"),"account mapping may join an independent interaction candidate without becoming verified");
+        JSONObject second=new JSONObject().put("red_id",publicId).put("userid",OTHER);
+        lookup=scan(new JSONArray().put(profile).put(second).put(event(ACTOR,"like")).toString(),publicId).getJSONObject("knownAccount");
+        check(lookup.getString("lookupStatus").equals("conflicting-mappings")&&lookup.getInt("matchedInteractionCandidateCount")==0,"conflicting account mappings cannot choose an actor");
+        check(scan(profile.toString(),"99999999999").getJSONObject("knownAccount").getString("lookupStatus").equals("not-found"),"a different account number does not match");
+        check(scan(new JSONObject().put("red_id",12345678901L).put("user_id",ACTOR).toString(),publicId).getJSONObject("knownAccount").getJSONArray("mappings").length()==1,"exact integer public IDs are supported without converting internal IDs");
+        check(scan(new JSONObject().put("red_id",publicId).toString(),publicId).getJSONObject("knownAccount").getString("lookupStatus").equals("red-id-without-supported-internal-id"),"public number alone does not invent an internal ID");
+        check(scan(new JSONObject().put("phone",publicId).put("user_id",ACTOR).toString(),publicId).getJSONObject("knownAccount").getString("lookupStatus").equals("not-found"),"phone-like fields are not treated as public account IDs");
+        check(scan(new JSONObject().put("red_id",publicId).put("redId","99999999999").put("user_id",ACTOR).toString(),publicId).getJSONObject("knownAccount").getJSONArray("mappings").length()==0,"conflicting public ID fields are rejected");
+        JSONObject foreign=new JSONObject().put("note_id",OTHER).put("user",profile);
+        account=scan(foreign.toString(),publicId);
+        check(account.getJSONObject("knownAccount").getJSONArray("mappings").length()==1&&account.getJSONArray("candidates").length()==0,"account lookup may inspect a foreign-note profile without attributing that note's activity");
+        check(scan(event(publicId,"like").toString(),publicId).getJSONArray("candidates").length()==0,"public numeric ID is never relabeled as an internal actor ID");
+        check(scan(profile.toString()).getJSONObject("knownAccount").getString("lookupStatus").equals("not-requested"),"account mapping stays opt-in");
         System.out.println("PASS "+checks+" direct identity-source checks");
     }
 }
