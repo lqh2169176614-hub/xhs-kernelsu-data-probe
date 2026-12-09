@@ -45,7 +45,8 @@
         <div><small>状态</small><strong id="baseline-state">—</strong></div>
         <div><small>目标笔记</small><strong id="note-id">—</strong></div>
       </div>
-      <div class="table-wrap"><table><thead><tr><th>用户</th><th>小红书号</th><th>互动</th><th>记录类型</th><th>事件时间</th><th>用户内部 ID</th></tr></thead><tbody id="events"><tr><td colspan="6" class="empty">尚无手机报告</td></tr></tbody></table></div>
+      <div class="scope-controls"><label for="scope-mode">读取模式</label><select id="scope-mode" class="device-select" disabled><option value="fixed">固定笔记</option><option value="all">全部笔记</option></select><button id="apply-scope" class="button quiet" disabled>应用模式</button><small id="scope-help">固定模式使用手机上已选笔记；全部模式覆盖当前账号所有笔记。切换会重新建立基线。</small></div>
+      <div class="table-wrap"><table><thead><tr><th>用户</th><th>小红书号</th><th>互动</th><th>笔记 ID</th><th>记录类型</th><th>事件时间</th><th>用户内部 ID</th></tr></thead><tbody id="events"><tr><td colspan="7" class="empty">尚无手机报告</td></tr></tbody></table></div>
       <p class="footnote">连接期间每 10 秒经本地加密通道同步。断开时显示电脑保存的上次快照；手机端采集不会停止。电脑快照只含最近 50 条显示记录，完整历史保存在手机。当前不会发送私信。</p>
     </section>
     <footer>仅同一私网 · 不依赖 USB/ADB · <a href="https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest" target="_blank" rel="noopener noreferrer">KernelSU 模块更新 ↗</a></footer>

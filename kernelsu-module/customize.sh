@@ -17,7 +17,7 @@ fi
 PREVIOUS_STATE=/data/adb/modules/xhs_local_data_probe/state
 if [ -d "$PREVIOUS_STATE" ] && [ "$PREVIOUS_STATE" != "$MODPATH/state" ]; then
   mkdir -p "$MODPATH/state"
-  for DATA_FILE in note-config.json note-counter-state.json direct-state.json direct-view.json report.json baseline.json lan-key; do
+  for DATA_FILE in note-config.json direct-config.json note-counter-state.json direct-state.json direct-view.json report.json baseline.json lan-key; do
     if [ -f "$PREVIOUS_STATE/$DATA_FILE" ]; then cp "$PREVIOUS_STATE/$DATA_FILE" "$MODPATH/state/$DATA_FILE" || abort "保留既有状态失败，请检查存储空间。";fi
   done
 fi

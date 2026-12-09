@@ -150,7 +150,8 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
                        b"local/xhs/dataprobe/InteractionCacheProbe;", b"local/xhs/dataprobe/KnownAccountLookup;",
                        b"local/xhs/dataprobe/ScanInventory;", b"local/xhs/dataprobe/ModuleInfo;", b"local/xhs/dataprobe/CloudUpdate;", b"local/xhs/dataprobe/ReportView;",
                        b"local/xhs/dataprobe/DirectIngest;", b"local/xhs/dataprobe/DirectState;",
-                       b"local/xhs/dataprobe/LanConsole;", b"local/xhs/dataprobe/LanCrypto;", b"kernelEnvironment"):
+                       b"local/xhs/dataprobe/LanConsole;", b"local/xhs/dataprobe/LanCrypto;",
+                       b"local/xhs/dataprobe/LanReaderStartup;", b"local/xhs/dataprobe/DirectConfig;", b"kernelEnvironment"):
             if marker not in dex:
                 raise SystemExit("Rebuild APK with the current diagnostic engine")
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,lanCommand,reportPageCommand,installedInfo,normalizeState,formatTime} from '../webroot/model.js';
+import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,readerConfigCommand,lanCommand,reportPageCommand,installedInfo,normalizeState,formatTime} from '../webroot/model.js';
 test('root bridge permits only fixed operations',()=>{for(const action of ['start','cancel','status','report','export','info','update-check'])assert.match(operationCommand(action),/\/probe\.sh' (start|cancel|status|report|export|info|update-check)$/);for(const action of ['start; reboot','../../system','rm -rf /',null])assert.throws(()=>operationCommand(action));});
 test('unknown and interrupted states are not success',()=>{assert.equal(normalizeState({state:'other'}).name,'状态未知');assert.equal(normalizeState({state:'interrupted'}).running,false);assert.equal(normalizeState({state:'running'}).running,true);assert.equal(normalizeState({state:'partial'}).name,'扫描不完整');});
 test('report timestamps use Shanghai client timezone',()=>{assert.match(formatTime(Date.UTC(2026,11,8,0,0)),/08:00:00/);assert.equal(formatTime(NaN),'未知时间');});
@@ -40,6 +40,12 @@ test('background note jobs retain argument validation and fixed result paths',()
 test('automatic reader exposes only fixed lifecycle commands',()=>{
   for(const action of ['start','stop','report','export'])assert.match(readerCommand(action),new RegExp(`reader.sh' ${action}$`));
   for(const action of ['send','../state','start;reboot',null])assert.throws(()=>readerCommand(action));
+});
+test('reader scope configuration accepts only fixed-note or all-posts modes',()=>{
+  const config={ownerId:'a'.repeat(24),noteId:'b'.repeat(24),scopeMode:'fixed',pollSeconds:10,likes:true,favorites:true};
+  assert.match(readerConfigCommand(config),/reader.sh' configure a{24} fixed b{24} 10 true true$/);
+  assert.match(readerConfigCommand({...config,scopeMode:'all'}),/reader.sh' configure a{24} all b{24} 10 true true$/);
+  for(const change of [{scopeMode:'account'},{noteId:'*'},{pollSeconds:9},{favorites:false,likes:false},{ownerId:'x;reboot'}])assert.throws(()=>readerConfigCommand({...config,...change}));
 });
 test('local Wi-Fi control exposes only fixed server lifecycle commands',()=>{
   for(const action of ['start','stop','status','rotate'])assert.match(lanCommand(action),new RegExp(`lan.sh' ${action}$`));

@@ -1,7 +1,7 @@
 id=xhs_local_data_probe
 name=小红书本地数据诊断
-version=v0.7.0
-versionCode=7000
+version=v0.8.0
+versionCode=8000
 author=Local Workspace
-description=KernelSU 授权的 App 进程内互动读取；可选同一 Wi-Fi 加密电脑控制台；本地去重，不发送私信。
+description=KernelSU 授权读取固定笔记或全部笔记互动；本地 Wi-Fi 加密电脑控制台；不发送私信。
 updateJson=https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest/download/update.json

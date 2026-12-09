@@ -1,5 +1,5 @@
 import {exec} from './kernelsu.js';
-import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,lanCommand,reportPageCommand,installedInfo,normalizeState,formatTime,changeNames} from './model.js';
+import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,readerConfigCommand,lanCommand,reportPageCommand,installedInfo,normalizeState,formatTime,changeNames} from './model.js';
 const byId=id=>document.getElementById(id);
 const bridge=typeof ksu!=='undefined'&&typeof ksu.exec==='function';
 let pending=false,refreshing=false,reportBusy=false,noteBusy=false,noteWatching=false,checkingCloudUpdate=false;
@@ -19,23 +19,35 @@ async function runFixed(command){
 const call=action=>runFixed(operationCommand(action));
 const noteCall=(action,config)=>runFixed(noteCommand(action,config));
 const directCall=action=>runFixed(readerCommand(action));
-let directRefreshing=false,directStarting=false,lanBusy=false;
+let directRefreshing=false,directStarting=false,directConfigDirty=false,lanBusy=false;
 async function refreshDirect(){
   if(!bridge||directRefreshing)return;directRefreshing=true;
   try{
     const value=JSON.parse(await directCall('report'));let running=value.worker?.state==='running'&&Date.now()-(value.worker.updatedEpochMs||0)<15000;
     byId('direct-status').textContent=running?'自动识别运行中':'识别已停止';
     byId('direct-start').disabled=directStarting||running;byId('direct-stop').disabled=!running;
+    for(const id of ['direct-scope','direct-interval','direct-likes','direct-favorites'])byId(id).disabled=running||directStarting;
+    if(value.config&&!directConfigDirty){
+      byId('direct-scope').value=value.config.scopeMode==='all'?'all':'fixed';
+      byId('direct-interval').value=value.config.pollSeconds||10;
+      byId('direct-likes').checked=value.config.likes!==false;byId('direct-favorites').checked=value.config.favorites!==false;
+      const anchor=value.config.scopeMode==='all'?value.config.fixedNoteId:value.config.noteId;
+      if(cachedNotes.length){const index=cachedNotes.findIndex(note=>note.ownerId===value.config.ownerId&&note.noteId===anchor);if(index>=0)byId('note-select').value=String(index);}
+    }
+    byId('direct-scope-help').textContent=byId('direct-scope').value==='all'
+      ?'全部模式读取所选作者账号下的所有笔记；首次切换会重新建立历史基线。'
+      :'固定模式只读取上方选中的那篇笔记。';
     const snapshot=value.snapshot;if(!snapshot)return;
     byId('direct-export').disabled=false;
-    byId('direct-summary').textContent=`当前互动 ${snapshot.latestEventCount||0} 条 · 建立基线后新增 ${snapshot.newEventCount||0} 条\n最近数据：${formatTime(snapshot.updatedEpochMs)} · ${snapshot.baselineEstablished?'历史基线已建立':'等待首次完整数据'}`;
+    const allMode=snapshot.scopeMode==='all';
+    byId('direct-summary').textContent=`模式：${allMode?'全部笔记':'固定笔记'} · 本轮检查 ${snapshot.notesScanned||0} 篇笔记 / ${snapshot.pagesScanned||0} 页 · 当前互动 ${snapshot.latestEventCount||0} 条 · 基线后新增 ${snapshot.newEventCount||0} 条\n最近轮询：${formatTime(snapshot.updatedEpochMs)} · ${snapshot.baselineEstablished?'历史基线已建立':'等待首次完整数据'} · 每 ${value.config?.pollSeconds||10} 秒重新检查`;
     if(snapshot.error)byId('direct-message').textContent=snapshot.error;
     else if(running&&Date.now()-(snapshot.updatedEpochMs||0)>90000)byId('direct-message').textContent='数据暂未更新，请确认主小红书仍在运行且网络可用。';
-    else byId('direct-message').textContent='直接读取 App 结构化互动记录；历史记录不算新增，不发送私信。';
+    else byId('direct-message').textContent='每 10 秒起读取最新点赞与收藏；历史记录不算新增，不发送私信。';
     const events=byId('direct-events');events.replaceChildren();
-    for(const item of (snapshot.events||[]).slice().reverse()){
+    for(const item of (snapshot.events||[]).slice().sort((a,b)=>(b.eventEpochMs||0)-(a.eventEpochMs||0))){
       const row=node('div',`${item.nickname||'昵称未返回'} · 小红书号 ${item.redId||'资料待解析'} · ${item.kind==='like'?'点赞':'收藏'}`,'change');
-      row.append(node('small',`${item.isNew?'新增互动':'历史基线'} · ${formatTime(item.eventEpochMs)} · 内部 ID ${item.actorId}`));events.append(row);
+      row.append(node('small',`${item.isNew?'新增互动':'历史基线'} · 笔记 ${item.noteId} · ${formatTime(item.eventEpochMs)} · 内部 ID ${item.actorId}`));events.append(row);
     }
   }catch(error){byId('direct-message').textContent=error.message;}
   finally{directRefreshing=false;}
@@ -50,7 +62,7 @@ async function refreshLan(){
     byId('lan-start').disabled=lanBusy||running;byId('lan-stop').disabled=lanBusy||!running;byId('lan-rotate').disabled=lanBusy||!running;
     if(server.error==='wifi-private-network-not-available')byId('lan-message').textContent='没有发现私网 IPv4 地址。请先连接 Wi‑Fi，再重新开启服务。';
     else if(server.error)byId('lan-message').textContent=`服务错误：${server.error}`;
-    else byId('lan-message').textContent=running?'仅允许同一私网网段的设备；配对密钥和互动数据不会明文通过 Wi‑Fi。':'服务默认关闭。开启后电脑和手机需处于同一 Wi‑Fi/私网。';
+    else byId('lan-message').textContent=running?`${server.readerMessage||'手机端读取状态会自动同步。'} 仅允许同一私网网段的设备；配对密钥和互动数据不会明文通过 Wi‑Fi。`:'服务默认关闭。开启后会自动尝试读取点赞和收藏；电脑和手机需处于同一 Wi‑Fi/私网。';
   }catch(error){byId('lan-message').textContent=error.message;}
 }
 async function runLan(action){
@@ -166,6 +178,14 @@ function selectedNoteConfig(){
   const selected=byId('note-select').value,note=selected===''?null:cachedNotes[Number(selected)];if(!note)throw Error('请先读取并选择一篇笔记');
   return {ownerId:note.ownerId,noteId:note.noteId,pollSeconds:Number(byId('note-interval').value),likes:byId('note-likes').checked,favorites:byId('note-favorites').checked};
 }
+function selectedDirectConfig(existing){
+  const mode=byId('direct-scope').value,selected=byId('note-select').value;
+  let note=selected===''?null:cachedNotes[Number(selected)];
+  if(!note&&existing){const anchor=existing.scopeMode==='all'?existing.fixedNoteId:existing.noteId;note={ownerId:existing.ownerId,noteId:anchor};}
+  if(!note&&mode==='all'&&cachedNotes.length)note=cachedNotes[0];
+  if(!note)throw Error('请先在上方「读取笔记」并选中账号的一篇笔记；全部模式会读取该账号的所有笔记。');
+  return {ownerId:note.ownerId,scopeMode:mode,noteId:note.noteId,pollSeconds:Number(byId('direct-interval').value),likes:byId('direct-likes').checked,favorites:byId('direct-favorites').checked};
+}
 async function loadNotes(){
   if(noteBusy)return;noteBusy=true;byId('note-load').disabled=true;
   try{
@@ -173,7 +193,9 @@ async function loadNotes(){
     const select=byId('note-select'),placeholder=node('option','选择笔记');placeholder.value='';select.replaceChildren(placeholder);
     cachedNotes.forEach((note,index)=>{const option=node('option',note.title+' · '+note.ownerId.slice(-6));option.value=String(index);select.append(option);});
     const config=result.config;if(config){const index=cachedNotes.findIndex(n=>n.ownerId===config.ownerId&&n.noteId===config.noteId);if(index>=0)select.value=String(index);byId('note-interval').value=config.pollSeconds;byId('note-likes').checked=config.likes;byId('note-favorites').checked=config.favorites;}
-    noteMessage(cachedNotes.length?'笔记已读取，当前仅支持计数采样。':'未找到可解析的作者笔记缓存。');
+    const direct=JSON.parse(await directCall('report')).config;
+    if(direct){const anchor=direct.scopeMode==='all'?direct.fixedNoteId:direct.noteId,index=cachedNotes.findIndex(n=>n.ownerId===direct.ownerId&&n.noteId===anchor);if(index>=0)select.value=String(index);byId('direct-scope').value=direct.scopeMode==='all'?'all':'fixed';byId('direct-interval').value=direct.pollSeconds||10;byId('direct-likes').checked=direct.likes!==false;byId('direct-favorites').checked=direct.favorites!==false;directConfigDirty=false;}
+    noteMessage(cachedNotes.length?'笔记已读取；可选择固定笔记或全部笔记互动识别。':'未找到可解析的作者笔记缓存。');
   }catch(error){noteMessage(error.message);}
   finally{noteBusy=false;await refreshNote();}
 }
@@ -205,11 +227,17 @@ byId('cancel').addEventListener('click',async()=>{try{message(await call('cancel
 byId('export').addEventListener('click',async()=>{try{message('完整报告已导出：'+await call('export'));}catch(error){message(error.message);}});
 byId('report-load').addEventListener('click',loadReport);byId('update-check').addEventListener('click',checkCloudUpdate);
 byId('note-load').addEventListener('click',loadNotes);
+byId('note-select').addEventListener('change',()=>{directConfigDirty=true;});
 byId('note-start').addEventListener('click',async()=>{if(noteBusy)return;noteBusy=true;byId('note-start').disabled=true;try{await noteJob('configure',selectedNoteConfig());await noteCall('start');noteMessage('已请求启动采样。');}catch(error){noteMessage(error.message);}finally{noteBusy=false;refreshNote();}});
 byId('note-stop').addEventListener('click',async()=>{try{await noteCall('stop');noteMessage('已请求停止采样。');refreshNote();}catch(error){noteMessage(error.message);}});
 byId('identity-scan').addEventListener('click',async()=>{if(noteBusy)return;noteBusy=true;byId('identity-scan').disabled=true;try{const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteJob('configure',config);renderIdentities(await noteJob('identities',{publicId:byId('identity-known-id').value.trim()}));}catch(error){byId('identity-message').textContent=error.message;}finally{noteBusy=false;byId('identity-scan').disabled=false;refreshNote();}});
 byId('identity-export').addEventListener('click',async()=>{try{byId('identity-message').textContent='报告已导出：'+await noteCall('identity-export');}catch(error){byId('identity-message').textContent=error.message;}});
-byId('direct-start').addEventListener('click',async()=>{if(directStarting||noteBusy)return;directStarting=true;byId('direct-start').disabled=true;try{const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteJob('configure',config);await directCall('start');byId('direct-message').textContent='已请求启动，首次完整读取建立历史基线。';}catch(error){byId('direct-message').textContent=error.message;}finally{directStarting=false;refreshDirect();}});
+for(const id of ['direct-scope','direct-interval','direct-likes','direct-favorites'])byId(id).addEventListener(id==='direct-interval'?'input':'change',()=>{directConfigDirty=true;if(id==='direct-scope')byId('direct-scope-help').textContent=byId('direct-scope').value==='all'?'全部模式读取所选作者账号下的所有笔记；首次切换会重新建立历史基线。':'固定模式只读取上方选中的那篇笔记。';});
+byId('direct-start').addEventListener('click',async()=>{if(directStarting||noteBusy)return;directStarting=true;byId('direct-start').disabled=true;try{
+  if(!cachedNotes.length)await loadNotes();
+  const config=selectedDirectConfig(JSON.parse(await directCall('report')).config);
+  await runFixed(readerConfigCommand(config));directConfigDirty=false;await directCall('start');byId('direct-message').textContent=`已请求启动${config.scopeMode==='all'?'全部笔记':'固定笔记'}模式，首次完整读取建立历史基线；之后每 ${config.pollSeconds} 秒检查。`;
+}catch(error){byId('direct-message').textContent=error.message;}finally{directStarting=false;refreshDirect();}});
 byId('direct-stop').addEventListener('click',async()=>{try{await directCall('stop');byId('direct-message').textContent='已请求停止自动识别。';}catch(error){byId('direct-message').textContent=error.message;}});
 byId('direct-export').addEventListener('click',async()=>{try{byId('direct-message').textContent='互动报告已导出：'+await directCall('export');}catch(error){byId('direct-message').textContent=error.message;}});
 byId('lan-start').addEventListener('click',()=>runLan('start'));

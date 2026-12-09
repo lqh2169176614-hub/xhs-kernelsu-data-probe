@@ -66,7 +66,6 @@ public final class NoteMonitor {
             try{JSONObject cache=NoteCache.read(entry,DIRECTORY);JSONArray list=cache.getJSONArray("notes");
                 for(int index=0;index<list.length();index++)notes.put(list.getJSONObject(index));
             }catch(Exception error){errors.put(new JSONObject().put("ownerId",entry.getName()).put("error",error.getMessage()));}
-            if(notes.length()>200)throw new IOException("too-many-cached-posts");
         }
         JSONObject config=ReportFiles.read(file("note-config.json"));
         return new JSONObject().put("notes",notes).put("errors",errors).put("config",config==null?JSONObject.NULL:config)

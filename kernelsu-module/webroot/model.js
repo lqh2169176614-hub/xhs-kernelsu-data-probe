@@ -16,6 +16,12 @@ export function readerCommand(action){
   if(!['start','stop','report','export'].includes(action))throw Error('Unsupported direct-reader operation');
   return `/system/bin/sh '${moduleRoot}/reader.sh' ${action}`;
 }
+export function readerConfigCommand(config){
+  if(!config||!/^[a-f0-9]{24}$/.test(config.ownerId)||!['fixed','all'].includes(config.scopeMode)||
+    !/^[a-f0-9]{24}$/.test(config.noteId)||!Number.isInteger(config.pollSeconds)||config.pollSeconds<10||config.pollSeconds>300||
+    typeof config.likes!=='boolean'||typeof config.favorites!=='boolean'||(!config.likes&&!config.favorites))throw Error('请检查自动读取范围和采样设置');
+  return `/system/bin/sh '${moduleRoot}/reader.sh' configure ${config.ownerId} ${config.scopeMode} ${config.noteId} ${config.pollSeconds} ${config.likes} ${config.favorites}`;
+}
 function validJobId(id){return typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,39}$/.test(id);}
 export function noteJobStartCommand(action,config,jobId){
   if(!['catalog','configure','identities'].includes(action))throw Error('Unsupported note job');

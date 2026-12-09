@@ -1,6 +1,6 @@
 # 小红书本地数据诊断 · KernelSU
 
-手机端 KernelSU 模块，可从 App 原有数据服务自动读取点赞/收藏互动，并解析互动者的公开小红书号、昵称及内部用户 ID。当前适配小红书 9.57 / ARM64。运行无需 ADB，数据读取在 App 进程用户态；本项目不是新 LKM，当前没有自动私信，也不保证规避平台检测。
+手机端 KernelSU 模块，可从 App 原有数据服务自动读取固定笔记或账号全部笔记的点赞/收藏互动，并解析互动者的公开小红书号、昵称及内部用户 ID。当前适配小红书 9.57 / ARM64。运行无需 ADB，数据读取在 App 进程用户态；本项目不是新 LKM，当前没有自动私信，也不保证规避平台检测。
 
 [GitHub 仓库](https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe) · [最新模块下载](https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest)
 
@@ -20,7 +20,7 @@ v0.5.1 修复 WebUI 打开及选帖时的等待路径：按钮先初始化，笔
 
 电脑只负责连接期间查看和控制。确认「自动读取中」后，可以关闭电脑控制台或关掉电脑 Wi‑Fi；采集进程和互动记录都保存在手机上，继续运行不依赖电脑。小红书主 App 若退出、被系统冻结或断网，读取会暂停或延迟。
 
-Wi‑Fi 断开时，电脑页面会显示此浏览器保存的上次同步快照，并标明同步时间；下次连接会刷新手机最新状态和记录。电脑副本只保留手机 WebUI 最近 50 条显示记录，可下载或清除；手机上的完整互动历史不受影响。手机服务默认关闭，只接受同一私网网段并使用 AES‑GCM 加密；当前版本不走云端。之后若要跨网络查看，需要另行搭建服务器中转。
+Wi‑Fi 断开时，电脑页面会显示此浏览器保存的上次同步快照，并标明同步时间；下次连接会刷新手机最新状态和记录。电脑副本只保留手机 WebUI 最近 50 条显示记录，可下载或清除；手机上的完整互动历史不受影响。手机服务默认关闭，只接受同一私网网段并使用 AES‑GCM 加密；当前版本不走云端。之后若要跨网络查看，需要另行搭建服务器中转。读取范围有「固定笔记 / 全部笔记」两种，轮询最低 10 秒；全部模式会遍历服务返回的所有分页后再开始下一轮，首轮历史基线、接口耗时和 App 冻结会降低刷新速度，不承诺硬实时。
 
 数据库结构扫描已取消 400 文件、24 数据库、目录条目、表/字段数、计数截断、累计快照量与固定时长停止条件；它会处理当前范围内所有可读源文件。支持手动取消；真实读取失败、磁盘不足、源文件持续变化仍会明确显示，不更新完整基线。独立的互动候选 JSON 查找仍保留其现有范围与限制，未在本版扩展。
 
@@ -34,7 +34,7 @@ node --experimental-vm-modules --test kernelsu-module/tests/model.test.mjs kerne
 python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
 python -m unittest discover -s desktop-console/tests -v
 powershell -ExecutionPolicy Bypass -File android-data-probe/build.ps1
-python kernelsu-module/build.py --version v0.7.0
+python kernelsu-module/build.py --version v0.8.0
 ```
 
 ZIP、SHA256、`update.json` 与 `changelog.md` 输出到 `kernelsu-module/dist/`。GitHub Actions 在推送版本标签时自动构建，先将资产上传到草稿 Release，再公开，避免更新清单提前指向未上传的 ZIP。已公开的版本不覆盖重发。

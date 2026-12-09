@@ -30,6 +30,20 @@ public class DirectStateTest {
         JSONObject collected=DirectState.advance(restart,favorite,config);check(!collected.getJSONArray("events").getJSONObject(2).getBoolean("triggerSelected"),"disabled collection trigger is preserved in real event state");
         check(!collected.getBoolean("sendingReady"),"identity extraction never enables message sending");
         JSONObject view=DirectState.display(collected);check(!view.has("seenIds")&&view.getJSONArray("events").length()==3,"UI view is separate from the full deduplication store");
+        JSONObject allConfig=new JSONObject().put("ownerId","aaaaaaaaaaaaaaaaaaaaaaaa").put("noteId","*").put("scopeMode","all").put("likes",true).put("favorites",true);
+        JSONObject allBatch=new JSONObject().put("ownerId","aaaaaaaaaaaaaaaaaaaaaaaa").put("noteId","*").put("scopeMode","all").put("status","ok").put("complete",true).put("observedEpochMs",4000).put("pagesScanned",130).put("notesScanned",42)
+            .put("records",new JSONArray().put(record("100")).put(record("100").put("noteId","dddddddddddddddddddddddd")).put(record("200").put("noteId","dddddddddddddddddddddddd")));
+        JSONObject allState=DirectState.advance(collected,allBatch,allConfig);
+        check(allState.getInt("latestEventCount")==3&&allState.getLong("newEventCount")==0,"all mode baselines interactions across every note without replaying old events");
+        check(allState.getJSONArray("events").length()==5,"switching scope preserves history and distinguishes same event IDs on separate notes");
+        JSONObject nextAll=allBatch.put("observedEpochMs",5000).put("records",new JSONArray().put(record("100")).put(record("100").put("noteId","dddddddddddddddddddddddd")).put(record("200").put("noteId","dddddddddddddddddddddddd")).put(record("300").put("noteId","eeeeeeeeeeeeeeeeeeeeeeee")));
+        JSONObject newAll=DirectState.advance(allState,nextAll,allConfig);
+        check(newAll.getLong("newEventCount")==1&&newAll.getJSONArray("events").getJSONObject(5).getString("noteId").equals("eeeeeeeeeeeeeeeeeeeeeeee"),"new interactions on any post are captured in all mode");
+        JSONObject allView=DirectState.display(newAll);
+        check(allView.getString("scopeMode").equals("all")&&allView.getJSONArray("events").length()==6&&allView.getInt("pagesScanned")==130&&allView.getInt("notesScanned")==42,"all-mode view identifies scope, scan coverage and interactions from every note");
+        JSONObject fixedAgain=DirectState.advance(newAll,batch("101").put("observedEpochMs",6000),config);
+        check(fixedAgain.getLong("newEventCount")==0&&fixedAgain.getJSONArray("events").length()==6,"switching back establishes a baseline without marking seen events new");
+        check(DirectState.display(fixedAgain).getJSONArray("events").length()==3,"fixed-mode view filters out records from other notes");
         System.out.println("PASS "+checks+" direct automatic-event state checks");
     }
 }

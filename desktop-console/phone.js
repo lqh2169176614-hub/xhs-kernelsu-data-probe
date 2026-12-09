@@ -46,7 +46,7 @@ function saveCache(status, ip) {
     mainAppRunning: Boolean(status.mainAppRunning), moduleInstalled: Boolean(status.moduleInstalled),
     moduleEnabled: Boolean(status.moduleEnabled), moduleVersion: status.moduleVersion || "",
     appVersion: status.appVersion || "", reader: status.reader || { state: "unavailable" },
-    snapshot: status.snapshot, lastSyncAt: Date.now(), ip
+    readerConfig: status.readerConfig || null, snapshot: status.snapshot, lastSyncAt: Date.now(), ip
   };
   try {
     deviceId = status.serial;
@@ -119,10 +119,10 @@ async function localRequest(url, options = {}) {
   return data;
 }
 
-async function wifiExchange(action, ip = $("phone-ip").value.trim(), secret = $("pair-key").value.trim()) {
+async function wifiExchange(action, ip = $("phone-ip").value.trim(), secret = $("pair-key").value.trim(), extra = {}) {
   if (!privateIpv4(ip)) throw Error("请输入手机 WebUI 显示的 10.x、172.16–31.x 或 192.168.x IPv4 地址");
   const requestId = [...crypto.getRandomValues(new Uint8Array(16))].map(value => value.toString(16).padStart(2, "0")).join("");
-  const packet = await encryptPayload({ action, requestId, timestamp: Date.now() }, secret);
+  const packet = await encryptPayload({ action, requestId, timestamp: Date.now(), ...extra }, secret);
   const response = await localRequest("/api/phone/wifi", {
     method: "POST", body: JSON.stringify({ ip, port: 39121, packet })
   });
@@ -134,6 +134,8 @@ async function wifiExchange(action, ip = $("phone-ip").value.trim(), secret = $(
       "authentication-failed": "配对密钥错误，或手机已重新生成密钥。",
       "select-note-in-phone-module-first": "请先在手机 KernelSU WebUI 选择并保存目标笔记。",
       "open-main-xiaohongshu-first": "请先在手机打开主账号小红书。",
+      "invalid-scope-mode": "读取模式无效，请刷新后重试。",
+      "reader-stop-timeout": "读取器正在停止，请稍后再切换模式。",
       "request-rejected": "手机拒绝了请求，请刷新页面后重试。"
     };
     throw Error(messages[result.error] || `手机操作失败：${result.error || "未知错误"}`);
@@ -148,19 +150,23 @@ function renderEvents(snapshot) {
   const rows = snapshot?.events || [];
   const body = $("events");
   if (!rows.length) {
-    body.innerHTML = '<tr><td colspan="6" class="empty">当前报告中没有互动记录</td></tr>';
+    body.innerHTML = '<tr><td colspan="7" class="empty">当前报告中没有互动记录</td></tr>';
     return;
   }
-  body.innerHTML = rows.slice().reverse().map(item => {
+  body.innerHTML = rows.slice().sort((left, right) => (right.eventEpochMs || 0) - (left.eventEpochMs || 0)).map(item => {
     const kind = item.kind === "favorite" ? "收藏" : "点赞";
     const kindClass = item.kind === "favorite" ? "kind favorite" : "kind";
     const recordTag = item.isNew ? '<span class="new-tag">新增互动</span>' : '<span class="history-tag">历史基线</span>';
     return `<tr>
       <td><span class="event-name">${esc(item.nickname || "昵称未返回")}</span><span class="sub-id">${recordTag}${item.identityResolved ? " · 身份已解析" : ""}</span></td>
-      <td>${esc(item.redId || "资料待解析")}</td><td><span class="${kindClass}">${kind}</span></td>
+      <td>${esc(item.redId || "资料待解析")}</td><td><span class="${kindClass}">${kind}</span></td><td>${esc(item.noteId || "—")}</td>
       <td>${esc(item.isNew ? "新增" : "历史")}</td><td>${esc(localTime(item.eventEpochMs))}</td><td>${esc(item.actorId || "—")}</td>
     </tr>`;
   }).join("");
+}
+
+function scopeLabel(config) {
+  return config?.scopeMode === "all" || config?.noteId === "*" ? "全部笔记" : "固定笔记";
 }
 
 function renderReport(snapshot, syncedAt, offline) {
@@ -170,7 +176,7 @@ function renderReport(snapshot, syncedAt, offline) {
   $("note-id").textContent = snapshot?.noteId || "—";
   const stale = snapshot?.updatedEpochMs && Date.now() - snapshot.updatedEpochMs > 90000;
   const caption = snapshot
-    ? `手机数据更新 ${localTime(snapshot.updatedEpochMs)}${snapshot.status ? ` · ${snapshot.status}` : ""}${stale ? " · 读取心跳超过 90 秒" : ""}`
+    ? `手机最近轮询 ${localTime(snapshot.updatedEpochMs)}${snapshot.status ? ` · ${snapshot.status}` : ""}${snapshot.pagesScanned !== undefined ? ` · 本轮 ${snapshot.notesScanned||0} 篇笔记 / ${snapshot.pagesScanned} 页` : ""}${stale ? " · 读取心跳超过 90 秒" : ""}`
     : "连接手机后读取最近一次报告";
   $("snapshot-caption").textContent = offline ? `${caption} · 电脑副本同步于 ${localTime(syncedAt)}` : caption;
   renderEvents(snapshot);
@@ -193,13 +199,20 @@ function renderLiveStatus(status) {
   $("reader-state").textContent = fresh ? "自动读取中" : claimed ? "读取心跳超时" : status.moduleInstalled ? "已停止" : "不可用";
   $("reader-details").textContent = status.moduleInstalled
     ? `模块 ${status.moduleVersion || "—"}${worker.updatedEpochMs ? ` · 心跳 ${localTime(worker.updatedEpochMs)}` : ""}` : "KernelSU 模块不可用";
+  const config = status.readerConfig;
+  $("scope-mode").value = config?.scopeMode === "all" ? "all" : "fixed";
+  $("scope-mode").disabled = actionBusy || !config;
+  $("scope-help").textContent = config
+    ? config.scopeMode === "all" ? "全部模式读取当前账号所有笔记；首次切换会重新校准历史基线。" : "固定模式读取手机上已选的那篇笔记。"
+    : "请先在手机读取并选择一篇笔记，再启动自动识别。";
   const ready = status.moduleInstalled && status.moduleEnabled && status.root;
   $("start-reader").disabled = actionBusy || claimed || !ready || !status.mainAppRunning;
   $("stop-reader").disabled = actionBusy || !claimed;
+  $("apply-scope").disabled = actionBusy || !config || $("scope-mode").value === (config.scopeMode === "all" ? "all" : "fixed");
   renderReport(status.snapshot, Date.now(), false);
   if (status.error) setMessage(status.error, true);
   else if (status.snapshot?.error) setMessage(status.snapshot.error, true);
-  else setMessage("通过同一 Wi‑Fi 加密同步。手机可随时关掉电脑控制台，采集仍在手机本地运行。");
+  else setMessage(status.readerMessage || "通过同一 Wi‑Fi 加密同步。手机可随时关掉电脑控制台，采集仍在手机本地运行。");
 }
 
 function renderCachedStatus(cached, message = "") {
@@ -217,6 +230,9 @@ function renderCachedStatus(cached, message = "") {
   const worker = cached.reader || {};
   $("reader-state").textContent = worker.state === "running" ? "上次同步时读取中" : worker.state === "error" ? "上次同步时异常" : "上次同步时已停止";
   $("reader-details").textContent = worker.updatedEpochMs ? `最后心跳 ${localTime(worker.updatedEpochMs)}` : "历史状态，不代表当前运行";
+  $("scope-mode").value = cached.readerConfig?.scopeMode === "all" ? "all" : "fixed";
+  $("scope-mode").disabled = true;$("apply-scope").disabled = true;
+  $("scope-help").textContent = cached.readerConfig ? `${scopeLabel(cached.readerConfig)} · 上次同步状态` : "上次同步时尚未配置读取范围";
   $("start-reader").disabled = true;
   $("stop-reader").disabled = true;
   renderReport(cached.snapshot, cached.lastSyncAt, true);
@@ -240,6 +256,7 @@ function renderDisconnected(message, error = false) {
   $("root-state").textContent = "—";$("module-details").textContent = "等待设备状态";
   $("app-state").textContent = "—";$("app-details").textContent = "需要主 App 保持运行";
   $("reader-state").textContent = "—";$("reader-details").textContent = "模块版本与读取心跳";
+  $("scope-mode").disabled = true;$("apply-scope").disabled = true;$("scope-help").textContent = "连接手机后查看当前读取范围";
   $("start-reader").disabled = true;$("stop-reader").disabled = true;$("export-report").disabled = true;
   $("refresh-status").disabled = !pairedKey || !pairedIp;$("clear-cache").disabled = true;
   $("latest-count").textContent = "—";$("new-count").textContent = "—";$("baseline-state").textContent = "—";$("note-id").textContent = "—";
@@ -282,15 +299,22 @@ async function connectWifi() {
   finally { actionBusy = false;$("connect-wifi").disabled = false; }
 }
 
-async function runAction(action) {
+async function runAction(action, extra = {}) {
   if (actionBusy || !pairedIp || !pairedKey) return;
-  actionBusy = true;$("start-reader").disabled = true;$("stop-reader").disabled = true;
+  actionBusy = true;$("start-reader").disabled = true;$("stop-reader").disabled = true;$("apply-scope").disabled = true;
   try {
-    const status = await wifiExchange(action, pairedIp, pairedKey);
+    const status = await wifiExchange(action, pairedIp, pairedKey, extra);
     lastLiveStatus = status;saveCache(status, pairedIp);renderLiveStatus(status);
     if (status.message) setMessage(status.message);
   } catch (error) { setMessage(error.message, true); }
   finally { actionBusy = false;await refreshStatus(); }
+}
+
+function applyScope() {
+  const scopeMode = $("scope-mode").value;
+  const label = scopeMode === "all" ? "全部笔记" : "固定笔记";
+  if (!confirm(`切换到「${label}」会停止并重启读取器；新范围会重新建立历史基线。继续吗？`)) return;
+  runAction("set-scope", { scopeMode });
 }
 
 function exportReport() {
@@ -326,6 +350,7 @@ $("connect-wifi").addEventListener("click", connectWifi);
 $("refresh-status").addEventListener("click", refreshStatus);
 $("start-reader").addEventListener("click", () => runAction("start"));
 $("stop-reader").addEventListener("click", () => runAction("stop"));
+$("apply-scope").addEventListener("click", applyScope);
 $("export-report").addEventListener("click", exportReport);
 $("forget-phone").addEventListener("click", forgetPairing);
 $("clear-cache").addEventListener("click", clearCache);

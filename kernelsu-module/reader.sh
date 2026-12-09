@@ -19,10 +19,15 @@ alive() {
 case "${1:-report}" in
   start)
     alive && { echo 'Automatic reader is already running.';exit 0; }
-    [ -s "$STATE/note-config.json" ] || { echo 'Select your note first.';exit 1; }
+    [ -s "$STATE/direct-config.json" ] || [ -s "$STATE/note-config.json" ] || { echo 'Select a note or account scope first.';exit 1; }
     [ -x "$MODDIR/reader/frida-inject" ] || { echo 'Reader runtime is missing; install the full module ZIP.';exit 1; }
     nohup /system/bin/sh "$MODDIR/reader.sh" run </dev/null >"$STATE/direct-run.log" 2>&1 &
     echo 'Automatic reader requested.'
+    ;;
+  configure)
+    alive && { echo 'Stop the reader before changing its scope.';exit 1; }
+    [ "$#" = 7 ] || { echo 'Invalid automatic reader configuration.';exit 2; }
+    /system/bin/app_process /system/bin local.xhs.dataprobe.DirectConfig --workdir "$STATE" configure "$2" "$3" "$4" "$5" "$6" "$7"
     ;;
   stop)
     touch "$STATE/direct-stop"
@@ -31,6 +36,10 @@ case "${1:-report}" in
   report)
     printf '{"worker":'
     if [ -s "$STATE/direct-worker.json" ]; then cat "$STATE/direct-worker.json";else printf '{"state":"idle"}';fi
+    printf ',"config":'
+    if [ -s "$STATE/direct-config.json" ]; then cat "$STATE/direct-config.json"
+    elif [ -s "$STATE/note-config.json" ]; then cat "$STATE/note-config.json"
+    else printf 'null';fi
     printf ',"snapshot":'
     if [ -s "$STATE/direct-view.json" ]; then cat "$STATE/direct-view.json";else printf 'null';fi
     printf ',"sendingReady":false}\n'
@@ -71,7 +80,7 @@ case "${1:-report}" in
       if [ "$UID_VALUE" -lt 100000 ]; then TARGET=$CANDIDATE;break;fi
     done
     [ -n "$TARGET" ] || { echo 'Open the main Xiaohongshu app first.';exit 1; }
-    CONFIG=$(cat "$STATE/note-config.json")
+    if [ -s "$STATE/direct-config.json" ]; then CONFIG=$(cat "$STATE/direct-config.json");else CONFIG=$(cat "$STATE/note-config.json");fi
     cat "$MODDIR/reader/java-bridge.js" "$MODDIR/reader/core.js" "$MODDIR/reader/agent.js" >"$STATE/direct-agent.js"
     rm -f "$STATE/direct-stop"
     : >"$STATE/direct-input.log"

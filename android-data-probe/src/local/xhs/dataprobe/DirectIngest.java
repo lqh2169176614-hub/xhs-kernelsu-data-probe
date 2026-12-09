@@ -18,7 +18,7 @@ public final class DirectIngest {
                     if(position==reader.length()&&reader.length()>0){reader.seek(position-1);if(reader.readByte()!='\n'){pending+=text;break;}}
                     text=pending+text;pending="";int start=text.indexOf("XHS_DIRECT_JSON:");if(start<0)continue;
                     try{
-                        JSONObject batch=new JSONObject(text.substring(start+16).trim()),config=ReportFiles.read(new File(state,"note-config.json"));
+                        JSONObject batch=new JSONObject(text.substring(start+16).trim()),config=DirectConfig.read(state);
                         if(config==null)throw new Exception("missing-selected-note");
                         JSONObject next=DirectState.advance(ReportFiles.read(new File(state,"direct-state.json")),batch,config);
                         ReportFiles.write(new File(state,"direct-state.json"),next);ReportFiles.write(new File(state,"direct-view.json"),DirectState.display(next));

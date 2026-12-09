@@ -1,11 +1,12 @@
 globalThis.Java=bridge;
 rpc.exports.init=function(stage,parameters){
   const config=parameters;
-  if(!XhsDirectCore.validId(config.ownerId)||!XhsDirectCore.validId(config.noteId))throw Error('invalid-reader-configuration');
+  const mode=config.scopeMode||'fixed';
+  if(!XhsDirectCore.validId(config.ownerId)||!(mode==='fixed'&&XhsDirectCore.validId(config.noteId)||mode==='all'&&config.noteId==='*'))throw Error('invalid-reader-configuration');
   const configuredInterval=Number(config.pollSeconds);if(!Number.isInteger(configuredInterval)||configuredInterval<10||configuredInterval>300)throw Error('invalid-reader-interval');
-  const interval=Math.max(15,configuredInterval);
+  const interval=Math.max(10,configuredInterval);
   let busy=false;const profiles=new Map();
-  function output(value){console.log('XHS_DIRECT_JSON:'+JSON.stringify({ownerId:config.ownerId,noteId:config.noteId,observedEpochMs:Date.now(),...value}));}
+  function output(value){console.log('XHS_DIRECT_JSON:'+JSON.stringify({ownerId:config.ownerId,noteId:config.noteId,scopeMode:mode,observedEpochMs:Date.now(),...value}));}
   function field(object,name){
     if(object===null)return null;
     let type=object.getClass();
@@ -25,15 +26,17 @@ rpc.exports.init=function(stage,parameters){
         const Root=Java.use('com.xingin.im.ui.message.msgcenter.model.MsgCenterRootModel'),Row=Java.use('com.xingin.entities.msgcenter.MsgCenterDataBean');
         const UserService=Java.use('com.xingin.matrix.profile.services.UserServices');
         const userService=Java.cast(factory.b(UserService.class),UserService);
-        const records=[],seenRecords=new Set(),seenCursors=new Set();let cursor='',complete=false;
+        const records=[],seenRecords=new Set(),seenCursors=new Set(),seenNoteIds=new Set();let cursor='',complete=false,pagesScanned=0,rowsScanned=0;
         // Page through the account's actual interaction records; never synthesize an actor from a count.
         while(true){
           if(seenCursors.has(cursor))break;seenCursors.add(cursor);
           const response=Java.cast(service.loadCollectData(cursor,20).timeout(15,Unit).blockingFirst(),Root);
           const list=response.getMessages();if(list===null||list.size()===0){complete=true;break;}
+          pagesScanned++;rowsScanned+=list.size();
           for(let index=0;index<list.size();index++){
             const row=Java.cast(list.get(index),Row),noteId=field(row.getBackgroundInfo(),'id');
-            if(noteId!==config.noteId)continue;
+            if(XhsDirectCore.validId(noteId))seenNoteIds.add(noteId);
+            if(mode==='fixed'&&noteId!==config.noteId)continue;
             const actorId=field(row.getUserInfo(),'userId'),title=String(row.getTitleInfo().a());
             if(!XhsDirectCore.validId(actorId)||!XhsDirectCore.action(row.getType(),title))continue;
             let redId=null,nickname=field(row.getUserInfo(),'nickname')||'';
@@ -53,7 +56,7 @@ rpc.exports.init=function(stage,parameters){
           cursor=String(Java.cast(list.get(list.size()-1),Row).getId());
           if(!cursor)break;
         }
-        output({status:complete?'ok':'partial',complete,records,networkUsed:true,screenRecognition:false,sendingReady:false});
+        output({status:complete?'ok':'partial',complete,records,pagesScanned,rowsScanned,notesScanned:seenNoteIds.size,networkUsed:true,screenRecognition:false,sendingReady:false});
       }catch(error){output({status:'error',complete:false,error:String(error).slice(0,500),records:[],sendingReady:false});}
       finally{busy=false;}
     });

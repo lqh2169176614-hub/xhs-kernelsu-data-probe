@@ -15,6 +15,7 @@ async function setup(handler){
   }
   for(const match of html.matchAll(/id="([^"]+)"/g))elements.set(match[1],new Element());
   elements.get('note-interval').value='30';
+  elements.get('direct-interval').value='10';elements.get('direct-scope').value='fixed';
   const installedProp=Buffer.from('id=xhs_local_data_probe\nversion=v0.5.1\nversionCode=5001\nupdateJson=https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest/download/update.json\n').toString('base64');
   function defaultResult(command){
     if(command.endsWith(' info'))return {installedProp,pendingProp:''};
@@ -48,7 +49,8 @@ async function setup(handler){
 
 test('opening the page binds all controls before a native callback and survives a stalled connection',async()=>{
   const ui=await setup(command=>command.endsWith(' status')||command.endsWith(' info')?PENDING:undefined);
-  for(const id of ['scan','cancel','export','report-load','note-load','note-start','note-stop','identity-scan','identity-export','update-check','lan-start','lan-stop','lan-rotate'])assert.equal(typeof ui.elements.get(id).listeners.click,'function',id);
+  for(const id of ['scan','cancel','export','report-load','note-load','note-start','note-stop','identity-scan','identity-export','update-check','lan-start','lan-stop','lan-rotate','direct-start','direct-stop'])assert.equal(typeof ui.elements.get(id).listeners.click,'function',id);
+  assert.equal(typeof ui.elements.get('direct-scope').listeners.change,'function','reader scope selector is interactive');
   assert.equal(ui.commands.length,0,'initial paint does not invoke native commands');
   assert.equal(ui.elements.get('cancel').disabled,false);assert.equal(ui.elements.get('note-load').disabled,false);
   await ui.advance(100);assert.equal(ui.commands.length,4);
@@ -126,4 +128,20 @@ test('automatic identity view renders directly returned public ID and nickname w
   const row=ui.elements.get('direct-events').children[0];assert(row.textContent.includes('12345678901'));assert(row.textContent.includes('Data user'));
   assert(row.children[0].textContent.includes('历史基线'));assert.equal(ui.elements.get('identity-known-id').value,'');
   assert(!ui.commands.some(command=>command.includes(' job-start identities')));
+});
+test('all-post mode writes an all-scope reader config and keeps the account anchor note',async()=>{
+  const config={ownerId:'a'.repeat(24),noteId:'b'.repeat(24),scopeMode:'all',pollSeconds:10,likes:true,favorites:true};
+  const ui=await setup(command=>{
+    if(command.includes(' job-start catalog '))return {requested:true};
+    if(command.includes(' job-result catalog '))return {state:'done',result:{notes:[{ownerId:config.ownerId,noteId:config.noteId,title:'account anchor'}],config:null}};
+    if(command.endsWith("/reader.sh' report"))return {worker:{state:'idle'},config:null,snapshot:null};
+    if(command.includes("/reader.sh' configure "))return JSON.stringify(config);
+    if(command.endsWith("/reader.sh' start"))return 'Automatic reader requested.';
+    return undefined;
+  });
+  ui.elements.get('direct-scope').value='all';
+  const starting=ui.elements.get('direct-start').listeners.click();await ui.advance(2000);await starting;
+  assert(ui.commands.some(command=>command.includes("reader.sh' configure "+config.ownerId+' all '+config.noteId+' 10 true true')));
+  assert(ui.commands.some(command=>command.endsWith("/reader.sh' start")));
+  assert.match(ui.elements.get('direct-message').textContent,/全部笔记模式/);
 });

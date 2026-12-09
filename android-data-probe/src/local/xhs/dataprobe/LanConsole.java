@@ -42,11 +42,13 @@ public final class LanConsole {
     private final File stopFile=new File(state,"lan-stop");
     private final File keyFile=new File(state,"lan-key");
     private final File serverFile=new File(state,"lan-server.json");
+    private final File readerAutoAttemptedFile=new File(state,"lan-reader-auto-attempted");
     private final SecureRandom random=new SecureRandom();
     private final Map<String,Long> consumedNonces=new ConcurrentHashMap<>();
     private byte[] key;
     private List<Subnet> localSubnets=Collections.emptyList();
     private String cachedAppVersion;
+    private volatile String readerMessage="本地 Wi-Fi 服务刚启动。";
 
     public static void main(String[] args)throws Exception {
         if(args.length!=2||!"--workdir".equals(args[0]))throw new Exception("invalid-lan-console-arguments");
@@ -61,13 +63,18 @@ public final class LanConsole {
         key=loadOrCreateKey();localSubnets=localSubnets();
         if(localSubnets.isEmpty()){writeServerState("error",new JSONArray(),"wifi-private-network-not-available");return;}
         stopFile.delete();
+        readerAutoAttemptedFile.delete();
         ThreadPoolExecutor clients=new ThreadPoolExecutor(4,4,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(16),task->{
             Thread worker=new Thread(task,"xhs-lan-client");worker.setDaemon(true);return worker;
         });
         try(ServerSocket server=new ServerSocket()) {
             server.setReuseAddress(true);server.bind(new InetSocketAddress(PORT),16);server.setSoTimeout(1000);
+            ensureReader();
             writeServerState("running",addresses(),"");
+            long nextReaderCheck=System.currentTimeMillis()+5000;
             while(!stopFile.exists()) {
+                long now=System.currentTimeMillis();
+                if(now>=nextReaderCheck){ensureReader();writeServerState("running",addresses(),"");nextReaderCheck=now+5000;}
                 try {
                     Socket client=server.accept();
                     if(!isAllowedPeer(client.getInetAddress())) {client.close();continue;}
@@ -125,13 +132,14 @@ public final class LanConsole {
         if("status".equals(action))result=status();
         else if("start".equals(action))result=readerAction("start");
         else if("stop".equals(action))result=readerAction("stop");
+        else if("set-scope".equals(action))result=readerScope(request.getString("scopeMode"));
         else throw new Exception("unsupported-action");
         return new JSONObject().put("ok",true).put("requestId",request.getString("requestId"))
             .put("observedEpochMs",System.currentTimeMillis()).put("data",result);
     }
 
     private JSONObject readerAction(String action)throws Exception {
-        if(!new File(state,"note-config.json").isFile())throw new Exception("select-note-in-phone-module-first");
+        if(DirectConfig.read(state)==null)throw new Exception("select-note-in-phone-module-first");
         if("start".equals(action)&&!mainAppRunning())throw new Exception("open-main-xiaohongshu-first");
         ProcessBuilder builder=new ProcessBuilder("/system/bin/sh",MODULE+"/reader.sh",action);
         builder.redirectErrorStream(true);builder.environment().put("CLASSPATH",MODULE+"/probe.apk");
@@ -143,6 +151,60 @@ public final class LanConsole {
         return status().put("message",text);
     }
 
+    private JSONObject readerScope(String mode)throws Exception {
+        if(!DirectConfig.MODE_FIXED.equals(mode)&&!DirectConfig.MODE_ALL.equals(mode))throw new Exception("invalid-scope-mode");
+        JSONObject previous=DirectConfig.read(state);if(previous==null)throw new Exception("select-note-in-phone-module-first");
+        if(mode.equals(previous.optString("scopeMode",DirectConfig.MODE_FIXED)))return status().put("message","读取模式没有变化。");
+        JSONObject worker=ReportFiles.read(new File(state,"direct-worker.json"));
+        boolean running=LanReaderStartup.running(worker,System.currentTimeMillis());
+        if(running) {
+            runReaderCommand("stop");
+            File lock=new File(state,"direct-reader.lock");long deadline=System.currentTimeMillis()+12000;
+            while(System.currentTimeMillis()<deadline&&lock.exists())Thread.sleep(250);
+            if(lock.exists())throw new Exception("reader-stop-timeout");
+        }
+        DirectConfig.setMode(state,mode);
+        String label=DirectConfig.MODE_ALL.equals(mode)?"全部笔记":"固定笔记";
+        if(running){readerMessage="已切换为"+label+"；当前读取请求结束后会自动重启并重建基线。";return status().put("message",readerMessage);}
+        if(mainAppRunning())return readerAction("start").put("message","已切换为"+label+"，正在重建基线并继续读取。");
+        readerMessage="已切换为"+label+"。请在手机打开主账号小红书，或稍后手动启动读取。";
+        return status().put("message",readerMessage);
+    }
+
+    private String runReaderCommand(String action)throws Exception {
+        ProcessBuilder builder=new ProcessBuilder("/system/bin/sh",MODULE+"/reader.sh",action);
+        builder.redirectErrorStream(true);builder.environment().put("CLASSPATH",MODULE+"/probe.apk");
+        Process process=builder.start();ByteArrayOutputStream output=new ByteArrayOutputStream();
+        try(InputStream input=process.getInputStream()){byte[] buffer=new byte[1024];int count;while((count=input.read(buffer))!=-1){if(output.size()+count>8192)break;output.write(buffer,0,count);}}
+        if(!process.waitFor(20,TimeUnit.SECONDS)){process.destroyForcibly();throw new Exception("reader-command-timeout");}
+        if(process.exitValue()!=0)throw new Exception("reader-command-failed");
+        return new String(output.toByteArray(),StandardCharsets.UTF_8).trim();
+    }
+
+    /** Starting this opt-in local console also starts monitoring when prerequisites are ready. */
+    private void ensureReader() {
+        boolean hasNote=DirectConfig.read(state)!=null;
+        boolean appRunning=mainAppRunning();
+        JSONObject worker=ReportFiles.read(new File(state,"direct-worker.json"));
+        long now=System.currentTimeMillis();
+        boolean running=LanReaderStartup.running(worker,now);
+        if(hasNote&&running){markAutoReaderAttempted();readerMessage=LanReaderStartup.waitingMessage(true,appRunning,worker,now);return;}
+        if(readerAutoAttemptedFile.exists()){readerMessage="自动启动已尝试；如已手动停止，请在电脑端点击“开始自动读取”。";return;}
+        readerMessage=LanReaderStartup.waitingMessage(hasNote,appRunning,worker,now);
+        if(!LanReaderStartup.shouldStart(hasNote,appRunning,worker,false,now))return;
+        markAutoReaderAttempted();
+        try {
+            readerAction("start");
+            readerMessage="已请求启动点赞/收藏读取，等待首条数据。手机每 10 秒检查新互动。";
+        } catch(Exception error) {
+            readerMessage="自动启动未完成；请在电脑控制台点「开始自动读取」。";
+        }
+    }
+
+    private void markAutoReaderAttempted(){
+        try {if(!readerAutoAttemptedFile.exists())readerAutoAttemptedFile.createNewFile();}catch(Exception ignored){ }
+    }
+
     private JSONObject status()throws Exception {
         JSONObject props=properties(readText(new File(MODULE,"module.prop")));
         JSONObject worker=ReportFiles.read(new File(state,"direct-worker.json"));
@@ -152,7 +214,7 @@ public final class LanConsole {
             .put("mainAppRunning",mainAppRunning()).put("moduleInstalled",props.optString("id").equals("xhs_local_data_probe"))
             .put("moduleEnabled",!new File(MODULE,"disable").isFile()).put("moduleVersion",props.optString("version"))
             .put("appVersion",appVersion()).put("reader",worker==null?new JSONObject().put("state","idle"):worker)
-            .put("snapshot",snapshot).put("sendingReady",false);
+            .put("snapshot",snapshot).put("readerConfig",DirectConfig.read(state)).put("readerMessage",readerMessage).put("sendingReady",false);
     }
 
     private String deviceId()throws Exception {
@@ -258,7 +320,7 @@ public final class LanConsole {
 
     private void writeServerState(String stateName,JSONArray addressList,String error) {
         try {ReportFiles.write(serverFile,new JSONObject().put("state",stateName).put("port",PORT).put("addresses",addressList)
-            .put("updatedEpochMs",System.currentTimeMillis()).put("error",error));}catch(Exception ignored){ }
+            .put("updatedEpochMs",System.currentTimeMillis()).put("error",error).put("readerMessage",readerMessage));}catch(Exception ignored){ }
     }
 
     private static Request readRequest(InputStream input)throws Exception {

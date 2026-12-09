@@ -15,6 +15,15 @@ test('a directly returned collection title is distinct from a like and missing p
   assert.equal(core.normalize({...raw(),title:'收藏了你的笔记',eventType:7},config).kind,'favorite');
   const event=core.normalize({...raw(),redId:null},config);assert.equal(event.identityResolved,false);assert.equal(event.redId,null);assert.equal(event.actorId,'c'.repeat(24));
 });
+test('all-post scope accepts matching interactions from different notes without weakening actor checks',()=>{
+  const all={...config,noteId:'*',scopeMode:'all'};
+  const first=core.normalize(raw(),all);
+  const second=core.normalize({...raw(),eventId:'9007199254740993002',noteId:'d'.repeat(24),title:'收藏了你的笔记',eventType:7},all);
+  assert.equal(first.noteId,config.noteId);assert.equal(first.scopeMode,'all');
+  assert.equal(second.noteId,'d'.repeat(24));assert.equal(second.kind,'favorite');
+  assert.equal(core.normalize({...raw(),actorId:config.ownerId},all),null);
+  assert.equal(core.normalize({...raw(),noteId:'invalid'},all),null);
+});
 test('unrelated profile and authentication fields cannot enter normalized events',()=>{
   const event=core.normalize({...raw(),cookie:'never-export',password:'never-export'},config);assert(!JSON.stringify(event).includes('never-export'));assert(!('password' in event));
 });
