@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>手机控制台 · 小红书本地数据</title>
+  <link rel="stylesheet" href="/phone.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-icon">红</span><div><strong>手机控制台</strong><small>本地 Wi‑Fi · 端到端加密</small></div></div>
+      <span class="back-link">手机本地采集 · 电脑可离线</span>
+    </header>
+    <section class="intro">
+      <div><p class="eyebrow">LOCAL WI-FI CONSOLE</p><h1>不插线，查看手机状态</h1><p class="subhead">电脑与手机连同一 Wi‑Fi；互动读取和记录仍在手机本地完成。</p></div>
+      <div id="connection-pill" class="connection-pill"><i></i><span>尚未连接手机</span></div>
+    </section>
+
+    <section class="card connection-card">
+      <div class="wifi-fields">
+        <label>手机局域网 IPv4 地址<input id="phone-ip" class="wifi-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="例如 192.168.1.23"></label>
+        <label>手机 KernelSU WebUI 显示的配对密钥<input id="pair-key" class="wifi-input key-input" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 64 位十六进制密钥"></label>
+      </div>
+      <div class="actions"><button id="connect-wifi" class="button primary" disabled>连接并同步</button><button id="refresh-status" class="button quiet" disabled>立即同步</button><button id="forget-phone" class="button quiet" disabled>清除本机配对</button></div>
+      <div class="standalone-note"><strong>手机端先开启服务：</strong>在 KernelSU 模块 WebUI 点「开启本地 Wi‑Fi」，把显示的私网 IP 和配对密钥填到这里。服务默认关闭；关闭服务或轮换密钥可撤销电脑访问。</div>
+      <div class="security-note">请求与互动数据使用 AES‑GCM 加密；电脑本地只保存配对信息和最近同步快照，不上传云端。只在你信任的 Wi‑Fi 内开启服务。</div>
+      <div class="connection-foot"><p id="message" class="message" role="status">手机首次配置笔记后，电脑端即可查看和控制本地读取器。</p><button id="clear-cache" class="text-button" disabled>清除电脑快照</button></div>
+    </section>
+
+    <section class="grid status-grid">
+      <article class="card status-card"><div class="card-label">手机</div><strong id="device-name" class="card-value">未连接</strong><small id="device-details">等待本地 Wi‑Fi 配对</small></article>
+      <article class="card status-card"><div class="card-label">KernelSU 模块</div><strong id="root-state" class="card-value">—</strong><small id="module-details">等待设备状态</small></article>
+      <article class="card status-card"><div class="card-label">小红书主账号</div><strong id="app-state" class="card-value">—</strong><small id="app-details">需要主 App 保持运行</small></article>
+      <article class="card status-card"><div class="card-label">自动读取</div><strong id="reader-state" class="card-value">—</strong><small id="reader-details">模块版本与读取心跳</small></article>
+    </section>
+
+    <section class="card activity-card">
+      <div class="section-head"><div><h2>互动读取情况</h2><p id="snapshot-caption">连接手机后读取最近一次报告</p></div><div class="head-actions"><button id="start-reader" class="button primary" disabled>开始自动读取</button><button id="stop-reader" class="button quiet" disabled>停止</button><button id="export-report" class="button quiet" disabled>下载电脑快照</button></div></div>
+      <div class="metrics">
+        <div><small>当前互动</small><strong id="latest-count">—</strong></div>
+        <div><small>基线后新增</small><strong id="new-count">—</strong></div>
+        <div><small>状态</small><strong id="baseline-state">—</strong></div>
+        <div><small>目标笔记</small><strong id="note-id">—</strong></div>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>用户</th><th>小红书号</th><th>互动</th><th>记录类型</th><th>事件时间</th><th>用户内部 ID</th></tr></thead><tbody id="events"><tr><td colspan="6" class="empty">尚无手机报告</td></tr></tbody></table></div>
+      <p class="footnote">连接期间每 10 秒经本地加密通道同步。断开时显示电脑保存的上次快照；手机端采集不会停止。电脑快照只含最近 50 条显示记录，完整历史保存在手机。当前不会发送私信。</p>
+    </section>
+    <footer>仅同一私网 · 不依赖 USB/ADB · <a href="https://github.com/lqh2169176614-hub/xhs-kernelsu-data-probe/releases/latest" target="_blank" rel="noopener noreferrer">KernelSU 模块更新 ↗</a></footer>
+  </main>
+  <script src="/phone.js" defer></script>
+</body>
+</html>

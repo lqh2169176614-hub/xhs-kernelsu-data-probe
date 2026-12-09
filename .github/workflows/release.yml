@@ -40,6 +40,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'WebUI model tests failed' }
           python -m unittest discover -s kernelsu-module/tests -p test_build.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Cloud-update manifest tests failed' }
+          python -m unittest discover -s desktop-console/tests -v
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop Wi-Fi console tests failed' }
 
       - name: Build signed probe engine APK
         shell: pwsh

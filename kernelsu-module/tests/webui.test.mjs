@@ -48,10 +48,10 @@ async function setup(handler){
 
 test('opening the page binds all controls before a native callback and survives a stalled connection',async()=>{
   const ui=await setup(command=>command.endsWith(' status')||command.endsWith(' info')?PENDING:undefined);
-  for(const id of ['scan','cancel','export','report-load','note-load','note-start','note-stop','identity-scan','identity-export','update-check'])assert.equal(typeof ui.elements.get(id).listeners.click,'function',id);
+  for(const id of ['scan','cancel','export','report-load','note-load','note-start','note-stop','identity-scan','identity-export','update-check','lan-start','lan-stop','lan-rotate'])assert.equal(typeof ui.elements.get(id).listeners.click,'function',id);
   assert.equal(ui.commands.length,0,'initial paint does not invoke native commands');
   assert.equal(ui.elements.get('cancel').disabled,false);assert.equal(ui.elements.get('note-load').disabled,false);
-  await ui.advance(100);assert.equal(ui.commands.length,3);
+  await ui.advance(100);assert.equal(ui.commands.length,4);
   await ui.elements.get('cancel').listeners.click();assert(ui.commands.some(command=>command.endsWith(' cancel')));
   await ui.advance(8000);assert.equal(ui.elements.get('scan').disabled,false);assert.equal(ui.elements.get('cancel').disabled,false);
   assert(!ui.elements.get('state').textContent.includes('正在连接'));
@@ -60,7 +60,7 @@ test('opening the page binds all controls before a native callback and survives 
 test('startup and repeated status polling never read a complete report, note catalog or network result',async()=>{
   const ui=await setup(command=>{assert(!command.endsWith("/probe.sh' report"));assert(!command.includes(' catalog'));assert(!command.includes('update-check'));return undefined;});
   await ui.advance(16000);
-  assert(ui.commands.length>=3);assert(ui.commands.every(command=>command.endsWith(' status')||command.endsWith(' info')||command.endsWith("/reader.sh' report")));
+  assert(ui.commands.length>=3);assert(ui.commands.every(command=>command.endsWith(' status')||command.endsWith(' info')||command.endsWith("/reader.sh' report")||command.endsWith("/lan.sh' status")));
   assert.equal(ui.elements.get('module-version').textContent,'已安装 v0.5.1');
 });
 

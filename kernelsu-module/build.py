@@ -14,7 +14,7 @@ MODULE = Path(__file__).resolve().parent
 ROOT = MODULE.parent
 APK = ROOT / "android-data-probe" / "xhs-data-probe.apk"
 FILES = (
-    "customize.sh", "action.sh", "probe.sh", "notes.sh", "reader.sh", "skip_mount",
+    "customize.sh", "action.sh", "probe.sh", "notes.sh", "reader.sh", "lan.sh", "skip_mount",
     "webroot/index.html", "webroot/style.css", "webroot/boot.js", "webroot/app.js", "webroot/model.js",
     "webroot/kernelsu.js", "webroot/APACHE-2.0.txt", "webroot/THIRD_PARTY_NOTICES.md",
     "reader/core.js", "reader/agent.js", "reader/java-bridge.js", "reader/FRIDA-LICENSE.txt",
@@ -149,7 +149,8 @@ def build(version=None, repository=None, changelog="本机数据诊断模块更�
                        b"local/xhs/dataprobe/ReportDiff;", b"local/xhs/dataprobe/NoteMonitor;",
                        b"local/xhs/dataprobe/InteractionCacheProbe;", b"local/xhs/dataprobe/KnownAccountLookup;",
                        b"local/xhs/dataprobe/ScanInventory;", b"local/xhs/dataprobe/ModuleInfo;", b"local/xhs/dataprobe/CloudUpdate;", b"local/xhs/dataprobe/ReportView;",
-                       b"local/xhs/dataprobe/DirectIngest;", b"local/xhs/dataprobe/DirectState;", b"kernelEnvironment"):
+                       b"local/xhs/dataprobe/DirectIngest;", b"local/xhs/dataprobe/DirectState;",
+                       b"local/xhs/dataprobe/LanConsole;", b"local/xhs/dataprobe/LanCrypto;", b"kernelEnvironment"):
             if marker not in dex:
                 raise SystemExit("Rebuild APK with the current diagnostic engine")
 

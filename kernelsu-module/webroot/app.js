@@ -1,5 +1,5 @@
 import {exec} from './kernelsu.js';
-import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,reportPageCommand,installedInfo,normalizeState,formatTime,changeNames} from './model.js';
+import {operationCommand,noteCommand,noteJobStartCommand,noteJobResultCommand,readerCommand,lanCommand,reportPageCommand,installedInfo,normalizeState,formatTime,changeNames} from './model.js';
 const byId=id=>document.getElementById(id);
 const bridge=typeof ksu!=='undefined'&&typeof ksu.exec==='function';
 let pending=false,refreshing=false,reportBusy=false,noteBusy=false,noteWatching=false,checkingCloudUpdate=false;
@@ -19,7 +19,7 @@ async function runFixed(command){
 const call=action=>runFixed(operationCommand(action));
 const noteCall=(action,config)=>runFixed(noteCommand(action,config));
 const directCall=action=>runFixed(readerCommand(action));
-let directRefreshing=false,directStarting=false;
+let directRefreshing=false,directStarting=false,lanBusy=false;
 async function refreshDirect(){
   if(!bridge||directRefreshing)return;directRefreshing=true;
   try{
@@ -39,6 +39,30 @@ async function refreshDirect(){
     }
   }catch(error){byId('direct-message').textContent=error.message;}
   finally{directRefreshing=false;}
+}
+async function refreshLan(){
+  if(!bridge)return;
+  try{
+    const value=JSON.parse(await runFixed(lanCommand('status'))),server=value.server||{},running=server.state==='running';
+    byId('lan-state').textContent=running?'本地 Wi‑Fi 服务运行中':server.state==='error'?'服务启动失败':'服务已关闭';
+    byId('lan-addresses').textContent=running?(server.addresses||[]).map(address=>`${address}:${server.port||39121}`).join('\n')||'已运行，但未发现可用 IPv4 地址':'服务开启后显示';
+    byId('lan-key').value=running&&/^[a-f0-9]{64}$/.test(value.key||'')?value.key:'服务开启后显示';
+    byId('lan-start').disabled=lanBusy||running;byId('lan-stop').disabled=lanBusy||!running;byId('lan-rotate').disabled=lanBusy||!running;
+    if(server.error==='wifi-private-network-not-available')byId('lan-message').textContent='没有发现私网 IPv4 地址。请先连接 Wi‑Fi，再重新开启服务。';
+    else if(server.error)byId('lan-message').textContent=`服务错误：${server.error}`;
+    else byId('lan-message').textContent=running?'仅允许同一私网网段的设备；配对密钥和互动数据不会明文通过 Wi‑Fi。':'服务默认关闭。开启后电脑和手机需处于同一 Wi‑Fi/私网。';
+  }catch(error){byId('lan-message').textContent=error.message;}
+}
+async function runLan(action){
+  if(lanBusy)return;lanBusy=true;for(const id of ['lan-start','lan-stop','lan-rotate'])byId(id).disabled=true;
+  try{
+    await runFixed(lanCommand(action));
+    for(let attempt=0;attempt<20;attempt++){
+      await pause(400);const value=JSON.parse(await runFixed(lanCommand('status'))),state=value.server?.state;
+      if(action==='stop'?state==='stopped':state==='running'||state==='error')break;
+    }
+  }catch(error){byId('lan-message').textContent=error.message;}
+  finally{lanBusy=false;await refreshLan();}
 }
 async function noteJob(action,config){
   const jobId=Date.now().toString(36)+'-'+(++noteJobSequence);
@@ -188,12 +212,15 @@ byId('identity-export').addEventListener('click',async()=>{try{byId('identity-me
 byId('direct-start').addEventListener('click',async()=>{if(directStarting||noteBusy)return;directStarting=true;byId('direct-start').disabled=true;try{const config=selectedNoteConfig(),current=JSON.parse(await noteCall('report'));if(current.config?.ownerId!==config.ownerId||current.config?.noteId!==config.noteId)await noteJob('configure',config);await directCall('start');byId('direct-message').textContent='已请求启动，首次完整读取建立历史基线。';}catch(error){byId('direct-message').textContent=error.message;}finally{directStarting=false;refreshDirect();}});
 byId('direct-stop').addEventListener('click',async()=>{try{await directCall('stop');byId('direct-message').textContent='已请求停止自动识别。';}catch(error){byId('direct-message').textContent=error.message;}});
 byId('direct-export').addEventListener('click',async()=>{try{byId('direct-message').textContent='互动报告已导出：'+await directCall('export');}catch(error){byId('direct-message').textContent=error.message;}});
-for(const id of ['scan','cancel','export','report-load','note-load','note-stop','identity-scan','update-check','direct-start'])byId(id).disabled=!bridge;
+byId('lan-start').addEventListener('click',()=>runLan('start'));
+byId('lan-stop').addEventListener('click',()=>runLan('stop'));
+byId('lan-rotate').addEventListener('click',()=>{if(confirm('重新生成配对密钥会让当前电脑连接失效。继续？'))runLan('rotate');});
+for(const id of ['scan','cancel','export','report-load','note-load','note-stop','identity-scan','update-check','direct-start','lan-start','lan-stop','lan-rotate'])byId(id).disabled=!bridge;
 window.xhsWebUiReady=true;
 if(!bridge){byId('state').textContent='需要在 KernelSU 中打开';byId('phase').textContent='当前页面未连接模块接口。';}
 else{
   byId('state').textContent='模块界面已就绪';byId('phase').textContent='可开始扫描、取消后台任务或加载报告。';
-  setTimeout(()=>{refresh();refreshModuleInfo();refreshDirect();},100);
-  async function poll(){try{if(document.visibilityState!=='hidden'){await refresh();if(noteWatching)await refreshNote();await refreshDirect();}}finally{setTimeout(poll,5000);}}
+  setTimeout(()=>{refresh();refreshModuleInfo();refreshDirect();refreshLan();},100);
+  async function poll(){try{if(document.visibilityState!=='hidden'){await refresh();if(noteWatching)await refreshNote();await refreshDirect();await refreshLan();}}finally{setTimeout(poll,5000);}}
   setTimeout(poll,5000);
 }

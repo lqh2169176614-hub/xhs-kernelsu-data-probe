@@ -1,4 +1,5 @@
 export const moduleRoot='/data/adb/modules/xhs_local_data_probe';
+export function lanCommand(action){if(!['start','stop','status','rotate'].includes(action))throw Error('Unsupported local Wi-Fi operation');return `/system/bin/sh '${moduleRoot}/lan.sh' ${action}`;}
 const allowed=new Set(['start','status','report','cancel','export','info','update-check','update-result','view-prepare','view-status']);
 export function operationCommand(action){if(!allowed.has(action))throw Error('Unsupported module operation');return `/system/bin/sh '${moduleRoot}/probe.sh' ${action}`;}
 export function reportPageCommand(revision,kind,page,database){
